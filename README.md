@@ -93,6 +93,7 @@ Antes de conectar serviços externos, confira as permissões e a configuração 
 ## Projeto
 
 - **Tecnologias:** Electron, Node.js, JavaScript, HTML, CSS e SQLite.
+- **Aplicativo móvel:** a pasta `mobile/` contém a versão Android e iOS (Vite + Capacitor). Para testar, execute `npm ci` e `npm test` dentro de `mobile/`; para gerar o build web, use `npm run build`.
 - **Identidade visual:** [Sistema visual do Kito](DESIGN.md).
 - **Documentação detalhada:** [Guia de uso e desenvolvimento](docs/GUIA.md).
 - **Licença:** nenhuma licença de redistribuição foi declarada neste repositório.
