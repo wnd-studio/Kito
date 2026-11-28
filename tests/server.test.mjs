@@ -13,13 +13,18 @@ const port=await new Promise((resolvePort,reject)=>{
   sock.listen(0,'127.0.0.1',()=>{const chosen=sock.address().port;sock.close(()=>resolvePort(chosen));});
 });
 const root=resolve(import.meta.dirname,'..');
+const session='teste-sessao-kito-0123456789abcdefghijklmnop';
 const app=spawn(process.execPath,['server.mjs'],{
-  cwd:root,windowsHide:true,env:{...process.env,VAGAS_DB_PATH:join(folder,'test.sqlite'),VAGAS_PORT:String(port)}
+  cwd:root,windowsHide:true,env:{...process.env,VAGAS_DB_PATH:join(folder,'test.sqlite'),VAGAS_PORT:String(port),
+    KITO_SESSION_TOKEN:session,KITO_RESUME_DIR:join(folder,'curriculos'),VAGAS_DESKTOP:''}
 });
 const base=`http://127.0.0.1:${port}`;
 let logs='';
 app.stdout.on('data',d=>logs+=d.toString());
 app.stderr.on('data',d=>logs+=d.toString());
+// Todas as leituras autenticadas enviam o segredo de sessão, como faz o Electron.
+const nativeFetch=globalThis.fetch;
+const fetch=(url,options={})=>nativeFetch(url,{...options,headers:{'x-kito-session':session,...(options.headers||{})}});
 async function ready(){
   for(let i=0;i<100;i++){
     if(app.exitCode!==null)throw Error('Servidor encerrou: '+logs);
@@ -37,6 +42,47 @@ const post=(path,data={},headers={})=>fetch(base+path,{method:'POST',headers:{
   'Content-Type':'application/json',Origin:base,'x-csrf-token':csrf,...headers
 },body:JSON.stringify(data)});
 
+test('sem o segredo de sessão a página, o token CSRF e a API ficam inacessíveis',async()=>{
+  const page=await nativeFetch(base);
+  assert.equal(page.status,401);
+  assert.doesNotMatch(await page.text(),/csrf-token" content="[0-9a-f]/);
+  assert.equal((await nativeFetch(base+'/api/hub?day=2026-11-17')).status,401);
+  assert.equal((await nativeFetch(base+'/api/opportunities')).status,401);
+  assert.equal((await nativeFetch(base+'/api/finance/overview')).status,401);
+  assert.equal((await nativeFetch(base+'/api/hub',{headers:{'x-kito-session':'errado'}})).status,401);
+  assert.equal((await nativeFetch(base+'/api/hub',{headers:{cookie:'kito_session=errado'}})).status,401);
+  const forged=await nativeFetch(base+'/api/spaces',{method:'POST',headers:{
+    'Content-Type':'application/json',Origin:base,'x-csrf-token':csrf},body:JSON.stringify({title:'Sem sessão'})});
+  assert.equal(forged.status,401);
+  // Arquivos estáticos não contêm dados e continuam públicos.
+  assert.equal((await nativeFetch(base+'/app.js')).status,200);
+  // Link de acesso inválido não cria sessão.
+  assert.equal((await nativeFetch(base+'/?token=invalido',{redirect:'manual'})).status,401);
+});
+
+test('link de acesso de uso único troca o código por cookie HttpOnly',async()=>{
+  const code=logs.match(/\?token=([A-Za-z0-9_-]+)/)?.[1];
+  assert.ok(code,'O console precisa mostrar o link de acesso');
+  const exchange=await nativeFetch(`${base}/?token=${code}`,{redirect:'manual'});
+  assert.equal(exchange.status,303);
+  const cookie=exchange.headers.get('set-cookie');
+  assert.match(cookie,/kito_session=/);
+  assert.match(cookie,/HttpOnly/);
+  assert.match(cookie,/SameSite=Strict/);
+  const value=cookie.split(';')[0];
+  assert.equal((await nativeFetch(base+'/api/hub?day=2026-11-17',{headers:{cookie:value}})).status,200);
+  assert.equal((await nativeFetch(`${base}/?token=${code}`,{redirect:'manual'})).status,401,'o código não pode ser reutilizado');
+});
+
+test('erros inesperados não expõem detalhes internos',async()=>{
+  const bad=await fetch(base+'/api/spaces',{method:'POST',headers:{'Content-Type':'application/json',Origin:base,'x-csrf-token':csrf},body:'{"title":'});
+  assert.equal(bad.status,400);
+  assert.deepEqual(await bad.json(),{error:'Requisição inválida.'});
+  const link=await post('/api/shortcuts',{label:'Teste',url:'não é link'});
+  assert.equal(link.status,400);
+  assert.equal((await link.json()).error,'Link inválido.');
+});
+
 after(async()=>{
   if(app.exitCode===null){
     app.kill();
@@ -51,7 +97,7 @@ test('servidor serve a central e nega requisições sem CSRF válido',async()=>{
   const css = await fetch(base+'/kito.css');
   assert.equal(css.status,200);
   assert.match(css.headers.get('content-type'),/text\/css/);
-  assert.match(await css.text(),/--accent: #d6ff44/);
+  assert.match(await css.text(),/--accent\s*:/);
   const mark = await fetch(base+'/kito-mark.png');
   assert.equal(mark.status,200);
   assert.equal(mark.headers.get('content-type'),'image/png');

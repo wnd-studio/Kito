@@ -5,10 +5,12 @@ const main = $('#main-content');
 const dialogBackdrop = $('#dialog-backdrop');
 const state = { view: 'overview', hub: null, banking: null, jobs: [], counts: {}, activity: null, pc: null, jobFilter: 'all', jobSearch: '',
   bankSearch: '', bankDirection: 'all', bankLoadError: false, bankSyncError: null,
-  bankExpanded: { connections: false, movements: true }, mailStatus: null, mailThreads: [], mailThread: null,
+  bankExpanded: { connections: false, movements: false }, bankShowAll: false, financeShowAll: false, mailStatus: null, mailThreads: [], mailThread: null,
   mailSearch: '', mailFilter: 'all', mailDraft: '', mailError: '', mailLoading: false,
   mailConnecting: false, mailCancelling: false, mailNotice: '', mailSelectedId: '', mailThreadLoading: false,
-  startup: null, startupError: '', updates: null, updateError: '', updateChecking: false };
+  startup: null, startupError: '', updates: null, updateError: '', updateChecking: false,
+  financeCurrent: null, financeOverview: null, financeMonth: null, financeRange: 'month', financeCategory: '',
+  financeLoading: false, financeError: '', resumeFolder: '', lastSearch: null };
 
 async function checkKitoUpdates({manual=false}={}) {
   if(!window.wndWindow?.checkUpdates || state.updateChecking)return;
@@ -40,33 +42,68 @@ if (window.wndWindow?.startupStatus) {
   });
 }
 
+// Ícones de linha no espírito do SF Symbols: grade 24, traço uniforme, cantos arredondados.
 const paths = {
-  overview: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-  briefcase: '<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18M10 13v2h4v-2"/>',
-  check: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>',
-  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/>',
-  wallet: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 9V7a3 3 0 0 1 3-3h12M16 14h5M16 14a1 1 0 1 0 2 0 1 1 0 1 0-2 0"/>',
-  monitor: '<rect x="2.5" y="3.5" width="19" height="14" rx="2"/><path d="M9 21h6M12 17.5V21"/>',
-  link: '<path d="M10.5 13.5a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1M13.5 10.5a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/>',
-  settings: '<path d="M12 3.5l1.1 2.1 2.4.5 1.9-1.5 2 2-1.5 1.9.5 2.4 2.1 1.1-2.1 1.1-.5 2.4 1.5 1.9-2 2-1.9-1.5-2.4.5-1.1 2.1-1.1-2.1-2.4-.5-1.9 1.5-2-2 1.5-1.9-.5-2.4-2.1-1.1 2.1-1.1.5-2.4-1.5-1.9 2-2 1.9 1.5 2.4-.5L12 3.5Z"/><circle cx="12" cy="12" r="2.4"/>',
-  refresh: '<path d="M20 11a8 8 0 1 0-2.4 6M20 5v6h-6"/>',
-  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
-  external: '<path d="M13 4h7v7M20 4l-9 9"/><path d="M20 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h5"/>',
+  overview: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
+  today: '<rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.8v3.4M16 2.8v3.4"/><circle cx="12" cy="15" r="2.2"/>',
+  briefcase: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 12.5h18"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/>',
+  check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.2 2.6 2.6 5-5.3"/>',
+  checklist: '<path d="m3.8 6.2 1.6 1.6 2.8-3M3.8 12.7l1.6 1.6 2.8-3M11 6.5h9M11 13h9M11 19.5h9M4.5 19.5h2"/>',
+  calendar: '<rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.8v3.4M16 2.8v3.4"/>',
+  repeat: '<path d="M17 3.5 20 6.5l-3 3M4 11V9.5a3 3 0 0 1 3-3h13M7 20.5 4 17.5l3-3M20 13v1.5a3 3 0 0 1-3 3H4"/>',
+  wallet: '<path d="M19 7.5V6a2 2 0 0 0-2-2H6a2.5 2.5 0 0 0 0 5h13a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 20H6a2.5 2.5 0 0 1-2.5-2.5v-11"/><circle cx="16.5" cy="14.5" r="1.2"/>',
+  folder: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.6l2 2.2H18a2.5 2.5 0 0 1 2.5 2.5V17a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 17Z"/>',
+  monitor: '<rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M9 20.5h6M12 17v3.5"/>',
+  link: '<path d="M10.5 13.5a4.6 4.6 0 0 0 6.5 0l2.2-2.2a4.6 4.6 0 0 0-6.5-6.5l-1 1M13.5 10.5a4.6 4.6 0 0 0-6.5 0l-2.2 2.2a4.6 4.6 0 0 0 6.5 6.5l1-1"/>',
+  settings: '<path d="M4 7h10M18 7h2M4 17h3M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.4A7.5 7.5 0 0 0 7 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.4h4l.4-2.4a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4Z"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5"/>',
+  arrow: '<path d="M4.5 12h15M13.5 6l6 6-6 6"/>',
+  external: '<path d="M14 4.5h5.5V10M19.5 4.5 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  close: '<path d="M5 5l14 14M19 5 5 19"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  shield: '<path d="M12 2 4 5v6c0 5 3.5 8.5 8 11 4.5-2.5 8-6 8-11V5l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
-  inbox: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h5l2 3h4l2-3h5"/>',
-  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v5m6-5v5M9 18v5m6-5v5M1 9h5m-5 6h5m12-6h5m-5 6h5"/>',
-  activity: '<path d="M2 12h4l3-7 5 14 3-7h5"/>',
-  chevron: '<path d="m9 6 6 6-6 6"/>',
-  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',
-  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
-  spark: '<path d="m12 2 2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2Z"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v2M6.5 7l.8 11.5A2 2 0 0 0 9.3 20.5h5.4a2 2 0 0 0 2-1.9L17.5 7M10.2 11v5.5M13.8 11v5.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  shield: '<path d="M12 3 5 5.8v5.4c0 4.4 3 7.8 7 9.8 4-2 7-5.4 7-9.8V5.8Z"/><path d="m9.2 12 2 2 3.8-4"/>',
+  inbox: '<path d="M3.5 13.5 6 5.5A2 2 0 0 1 7.9 4h8.2A2 2 0 0 1 18 5.5l2.5 8V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/><path d="M3.5 13.5h4.5l1.5 2.5h5l1.5-2.5h4.5"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9.5 2.5V6M14.5 2.5V6M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>',
+  activity: '<path d="M3 12h3.5l2.5-6 5 12 2.5-6H21"/>',
+  chevron: '<path d="m9.5 6 6 6-6 6"/>',
+  download: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>',
+  search: '<circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.5 15.5 4.5 4.5"/>',
+  spark: '<path d="M12 3.5c.6 3.9 1.8 5.1 5.5 5.7v.6c-3.7.6-4.9 1.8-5.5 5.7h-.4c-.6-3.9-1.8-5.1-5.6-5.7v-.6c3.8-.6 5-1.8 5.6-5.7Z"/><path d="M18 15.5c.3 1.7.8 2.2 2.5 2.5-1.7.3-2.2.8-2.5 2.5-.3-1.7-.8-2.2-2.5-2.5 1.7-.3 2.2-.8 2.5-2.5Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/>',
+  note: '<path d="M6 3.5h8.5L19 8v11a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14 3.5V8.5h5M8.5 12.5h7M8.5 16h5"/>',
+  // finanças
+  fork: '<path d="M7 3v7a2 2 0 0 0 2 2v9M11 3v7a2 2 0 0 1-2 2M9 3v6M16.5 21V3c-2 1.2-3 3.8-3 7v3h3"/>',
+  tv: '<rect x="3" y="5" width="18" height="12.5" rx="2.5"/><path d="M8 21h8M10.2 8.8v5.4L15 11.5Z"/>',
+  cloud: '<path d="M7 18.5h10.5a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.6A3.3 3.3 0 0 0 7 18.5Z"/>',
+  house: '<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h3.5v-6h3v6H17a1.5 1.5 0 0 0 1.5-1.5V9.5"/>',
+  car: '<path d="M5 16.5V12l1.8-4.4A2 2 0 0 1 8.7 6.3h6.6a2 2 0 0 1 1.9 1.3L19 12v4.5"/><path d="M3.5 12h17v4.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5ZM6 18v2M18 18v2"/><circle cx="7.5" cy="15" r=".8"/><circle cx="16.5" cy="15" r=".8"/>',
+  heart: '<path d="M12 20s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10Z"/>',
+  book: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5ZM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5Z"/>',
+  bag: '<path d="M5.5 8h13l-1 11.2a1.5 1.5 0 0 1-1.5 1.3H8a1.5 1.5 0 0 1-1.5-1.3Z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
+  receipt: '<path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.5-1.5 1.5-2-1.5L6 20.5Z"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/>',
+  dots: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  transfer: '<path d="M4 8.5h14.5M15 5l3.5 3.5L15 12M20 15.5H5.5M9 12l-3.5 3.5L9 19"/>',
+  arrowDown: '<path d="M12 4.5v15M6 13.5l6 6 6-6"/>',
+  arrowUp: '<path d="M12 19.5v-15M6 10.5l6-6 6 6"/>',
+  income: '<path d="M17.5 6.5 6.5 17.5M6.5 9v8.5H15"/>',
+  expense: '<path d="M6.5 17.5 17.5 6.5M9 6.5h8.5V15"/>',
+  chart: '<path d="M4 20.5h16"/><rect x="5.5" y="12" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="11" rx="1"/><rect x="15.5" y="4" width="3" height="14" rx="1"/>',
+  pie: '<path d="M11 3.6A8.5 8.5 0 1 0 20.4 13H11Z"/><path d="M14 3.5a7 7 0 0 1 6.5 6.5H14Z"/>',
+  trendUp: '<path d="m3.5 16.5 5.5-5.5 4 4 7-7.5M15 7.5h5v5"/>',
+  trendDown: '<path d="m3.5 7.5 5.5 5.5 4-4 7 7.5M15 16.5h5v-5"/>',
+  card: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+  bank: '<path d="M3.5 9 12 4l8.5 5M5 9v8.5M9.5 9v8.5M14.5 9v8.5M19 9v8.5M3.5 20h17"/>',
+  target: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>',
+  coins: '<ellipse cx="9" cy="7" rx="5.5" ry="2.5"/><path d="M3.5 7v4c0 1.4 2.5 2.5 5.5 2.5S14.5 12.4 14.5 11V7M3.5 11v4c0 1.4 2.5 2.5 5.5 2.5 1.2 0 2.3-.2 3.2-.5"/><ellipse cx="16" cy="14.5" rx="4.5" ry="2"/><path d="M11.5 14.5v3c0 1.1 2 2 4.5 2s4.5-.9 4.5-2v-3"/>',
+  briefcaseSearch: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7"/><circle cx="11.5" cy="13" r="2.5"/><path d="m13.4 14.9 1.8 1.8"/>',
 };
-function icon(key, size=18) { return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[key]||paths.overview}</svg>`; }
+function icon(key, size=18) { return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[key]||paths.overview}</svg>`; }
 $$('[data-icon]').forEach(el => {el.innerHTML=icon(el.dataset.icon,el.closest('.topbar')?19:18);});
 
 if (window.wndWindow) {
@@ -85,22 +122,43 @@ if (window.wndWindow) {
 
 const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
 const moduleLabels = {tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
+// Fontes de vagas aceitas pelo backend (job-preferences.mjs → JOB_SOURCE_IDS).
+const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional']];
+const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
+// Aparência e cor de destaque são escolhas separadas, como nos Ajustes do sistema.
 const themes = {
-  original: {label:'Kito', detail:'Verde-lima · identidade original'},
-  midnight: {label:'Meia-noite', detail:'Azul profundo · contraste suave'},
-  light: {label:'Claro', detail:'Neutro · ambiente iluminado'},
-  graphite: {label:'Grafite', detail:'Cinza carvão · detalhes em prata'}
+  auto: {label:'Automático', detail:'Acompanha o Windows'},
+  light: {label:'Claro', detail:'Para ambientes iluminados'},
+  dark: {label:'Escuro', detail:'Menos brilho à noite'}
 };
-const storedTheme = localStorage.getItem('kito.theme');
-let activeTheme = Object.hasOwn(themes, storedTheme) ? storedTheme : 'original';
+const accents = {kito:'Kito', blue:'Azul', purple:'Roxo', orange:'Laranja', graphite:'Grafite'};
+const readPreference = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const writePreference = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+// Converte a escolha única das versões anteriores (tema com cor embutida).
+const legacyTheme = {original:['auto','kito'], light:['light','kito'], midnight:['dark','blue'], graphite:['dark','graphite']}[readPreference('kito.theme')];
+let activeTheme = Object.hasOwn(themes, readPreference('kito.appearance')) ? readPreference('kito.appearance') : legacyTheme?.[0] || 'auto';
+let activeAccent = Object.hasOwn(accents, readPreference('kito.accent')) ? readPreference('kito.accent') : legacyTheme?.[1] || 'kito';
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+function syncThemeColor() {
+  const dark = activeTheme === 'dark' || (activeTheme === 'auto' && darkQuery.matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#161618' : '#f2f2f7');
+}
 function applyTheme(theme) {
   if (!Object.hasOwn(themes, theme)) return;
   activeTheme = theme;
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', {original:'#141615', midnight:'#101620', light:'#F4F5F0', graphite:'#17191B'}[theme]);
-  localStorage.setItem('kito.theme', theme);
+  writePreference('kito.appearance', theme);
+  syncThemeColor();
 }
+function applyAccent(accent) {
+  if (!Object.hasOwn(accents, accent)) return;
+  activeAccent = accent;
+  document.documentElement.dataset.accent = accent;
+  writePreference('kito.accent', accent);
+}
+darkQuery.addEventListener?.('change', syncThemeColor);
 applyTheme(activeTheme);
+applyAccent(activeAccent);
 const overviewCardLabels = {jobs:'Caixa de entrada',tasks:'Em andamento',routine:'Sua rotina',finance:'Finanças',pc:'Este computador'};
 const overviewCardSelectors = {jobs:'.review-panel',tasks:'.tasks-panel',routine:'.routine-panel',finance:'.finance-panel',pc:'.pc-panel'};
 const defaultOverviewLayout = {main:['jobs','tasks'],aside:['routine','finance','pc']};
@@ -111,6 +169,7 @@ const text = val => escapeHTML(val||'—');
 const money = cents => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((Number(cents)||0)/100);
 let hideBalances = localStorage.getItem('kito.hideBalances') === 'true';
 const displayMoney = cents => hideBalances ? '••••••' : money(cents);
+const compactMoney = cents => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',notation:'compact',maximumFractionDigits:1}).format((Number(cents)||0)/100);
 const bankMoney = (cents, currency='BRL') => {
   if(cents==null)return '—';
   try{return new Intl.NumberFormat('pt-BR',{style:'currency',currency}).format(Number(cents)/100);}
@@ -132,7 +191,134 @@ const button = (label, action, iconName='plus', cls='button primary') => `<butto
 const empty = (heading,description,act='',label='') => `<div class="empty-state"><span class="empty-art">${icon('spark',24)}</span><h3>${heading}</h3><p>${description}</p>${act?button(label,act,'plus','button subtle'):''}</div>`;
 const statusBadge = status => `<span class="status status-${escapeHTML(status)}"><span></span>${statuses[status]||'Sem status'}</span>`;
 const note = label => `<span class="tiny-note">${label}</span>`;
+// Contagem com singular/plural: plural(1,'conversa','conversas') → "1 conversa".
+const plural = (n, one, many) => `${Number(n)||0} ${Number(n)===1?one:many}`;
 const cardHeading = (title,side='') => `<div class="card-heading"><h2>${title}</h2>${side}</div>`;
+
+// ── Componentes reutilizáveis do sistema visual ──
+// Tons disponíveis: red, orange, yellow, green, mint, teal, cyan, blue, indigo, purple, pink, brown, gray, accent.
+const TONES = new Set(['red','orange','yellow','green','mint','teal','cyan','blue','indigo','purple','pink','brown','gray','accent']);
+const toneClass = tone => `tone-${TONES.has(tone)?tone:'gray'}`;
+// Ícone em bloco colorido (assinatura do Kito). size: '' (30px), 'sm' (22px), 'lg' (40px); round=true para círculo.
+const iconTile = (name, tone='gray', {size='', round=false}={}) =>
+  `<span class="icon-tile ${toneClass(tone)}${size?` ${size}`:''}${round?' round':''}" aria-hidden="true">${icon(name,18)}</span>`;
+// Ícone e tom de cada categoria financeira (mesmos nomes de bank-insights.mjs).
+const categoryVisuals = {
+  'Alimentação':{icon:'fork',tone:'orange'}, 'Entretenimento':{icon:'tv',tone:'pink'},
+  'Assinaturas e serviços':{icon:'cloud',tone:'indigo'}, 'Moradia':{icon:'house',tone:'brown'},
+  'Transporte':{icon:'car',tone:'blue'}, 'Saúde':{icon:'heart',tone:'red'}, 'Educação':{icon:'book',tone:'purple'},
+  'Compras':{icon:'bag',tone:'yellow'}, 'Tributos e taxas':{icon:'receipt',tone:'gray'}, 'Outras':{icon:'dots',tone:'gray'},
+  'Transferências':{icon:'transfer',tone:'cyan'}, 'Receitas':{icon:'income',tone:'green'}, 'Salário':{icon:'coins',tone:'green'},
+  'Trabalho':{icon:'briefcase',tone:'green'}, 'Investimentos':{icon:'trendUp',tone:'mint'}
+};
+function categoryVisual(name){
+  // O catálogo do backend é a fonte da verdade de ícone e cor; o mapa local cobre a ausência dele.
+  const catalog=state.financeCurrent?.catalog;
+  const entry=catalog&&[...(catalog.expense||[]),...(catalog.income||[])].find(item=>item.name===name);
+  if(entry&&financeIcons[entry.icon])return {icon:financeIcons[entry.icon],tone:TONES.has(entry.tone)?entry.tone:'gray'};
+  if(categoryVisuals[name])return categoryVisuals[name];
+  const folded=String(name||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  const match=Object.keys(categoryVisuals).find(key=>key.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()===folded);
+  return match?categoryVisuals[match]:{icon:'dots',tone:'gray'};
+}
+const categoryTile = (name, options) => { const v=categoryVisual(name); return iconTile(v.icon,v.tone,options); };
+// Card de métrica: ícone + rótulo, valor grande, detalhe e tendência opcional ({direction:'up'|'down'|'flat', label}).
+function metricCard({icon:name='chart', tone='gray', label='', value='', detail='', trend=null, extra='', cls=''}={}){
+  const trendMarkup=trendChip(trend);
+  return `<article class="metric-card ${escapeHTML(cls)}"><div class="metric-card-top">${iconTile(name,tone,{size:'sm'})}<span>${escapeHTML(label)}</span></div><strong class="metric-card-value">${value}</strong>${detail||trendMarkup?`<div class="metric-card-detail">${trendMarkup} ${escapeHTML(detail)}</div>`:''}${extra}</article>`;
+}
+// Barra de progresso nativa com tom. value/max numéricos.
+const meter = (value, max=100, {tone='accent', label='Progresso', compact=false}={}) =>
+  `<progress class="meter ${toneClass(tone)}${compact?' compact':''}" value="${Math.max(0,Number(value)||0)}" max="${Math.max(1,Number(max)||1)}" aria-label="${escapeHTML(label)}"></progress>`;
+// Anel de progresso em SVG (sem estilo inline, compatível com a CSP).
+function ringMeter(percentValue, {tone='accent', size=44, stroke=5, label='', text=''}={}){
+  const p=Math.max(0,Math.min(100,Number(percentValue)||0)),r=(size-stroke)/2,c=2*Math.PI*r;
+  return `<span class="ring ${toneClass(tone)}" role="img" aria-label="${escapeHTML(label||`${Math.round(p)}%`)}"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle class="ring-track" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="${stroke}"/><circle class="ring-value" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="${stroke}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c*(1-p/100)).toFixed(2)}"/></svg>${text?`<span class="ring-label">${escapeHTML(text)}</span>`:''}</span>`;
+}
+// Colunas verticais. items: [{label, value, tone}]. format formata o valor no título acessível.
+function barChart(items, {height=140, format=v=>String(v), label='Gráfico de barras'}={}){
+  const list=items.filter(item=>Number.isFinite(Number(item.value)));
+  if(!list.length)return '';
+  const max=Math.max(...list.map(item=>Math.abs(Number(item.value))),1),col=36,gap=14,width=list.length*(col+gap)-gap,chartH=height-22;
+  const bars=list.map((item,i)=>{const h=Math.max(2,Math.round(Math.abs(Number(item.value))/max*(chartH-6)));const x=i*(col+gap);
+    return `<g class="${toneClass(item.tone||'accent')}"><title>${escapeHTML(item.label)}: ${escapeHTML(format(item.value))}</title><rect class="bar" x="${x}" y="${chartH-h}" width="${col}" height="${h}" rx="6"/><text x="${x+col/2}" y="${height-4}" text-anchor="middle">${escapeHTML(item.label)}</text></g>`;}).join('');
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeHTML(label)}"><line class="gridline" x1="0" x2="${width}" y1="${chartH+.5}" y2="${chartH+.5}"/>${bars}</svg>`;
+}
+// Rosca com legenda. segments: [{label, value, tone}].
+function donutChart(segments, {size=128, stroke=18, format=v=>String(v), label='Distribuição', center=''}={}){
+  const list=segments.filter(s=>Number(s.value)>0);
+  const total=list.reduce((sum,s)=>sum+Number(s.value),0);
+  if(!total)return '';
+  const r=(size-stroke)/2,c=2*Math.PI*r;let offset=0;
+  const arcs=list.map(s=>{const len=Number(s.value)/total*c;const arc=`<g class="${toneClass(s.tone)}"><circle class="donut-arc" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="${stroke}" stroke-dasharray="${Math.max(0,len-1.5).toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"/></g>`;offset+=len;return arc;}).join('');
+  const legend=list.map(s=>`<li class="${toneClass(s.tone)}"><span class="legend-dot"></span><span>${escapeHTML(s.label)}</span><span class="legend-value">${escapeHTML(format(s.value))}</span></li>`).join('');
+  return `<div class="donut"><span class="ring" role="img" aria-label="${escapeHTML(label)}"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle class="donut-track" cx="${size/2}" cy="${size/2}" r="${r}" fill="none" stroke-width="${stroke}"/>${arcs}</svg>${center?`<span class="ring-label">${escapeHTML(center)}</span>`:''}</span><ul class="donut-legend">${legend}</ul></div>`;
+}
+// Controle segmentado. options: [[valor, rótulo]]. Dispara data-action com data-value.
+const segmented = (options, selected, action, label) =>
+  `<div class="segmented" role="group" aria-label="${escapeHTML(label)}">${options.map(([value,text])=>`<button type="button" data-action="${escapeHTML(action)}" data-value="${escapeHTML(value)}" class="${value===selected?'selected':''}" aria-pressed="${value===selected}">${escapeHTML(text)}</button>`).join('')}</div>`;
+// Selo de tendência. direction indica a seta; mood ('good'|'bad') a cor, para que um gasto maior apareça como alerta.
+function trendChip(trend){
+  if(!trend)return '';
+  const direction=['up','down','flat'].includes(trend.direction)?trend.direction:'flat';
+  const mood=trend.mood==='good'||trend.mood==='bad'?` is-${trend.mood}`:'';
+  return `<span class="trend ${direction}${mood}">${icon(direction==='down'?'trendDown':direction==='up'?'trendUp':'arrow',13)}${escapeHTML(trend.label)}</span>`;
+}
+// Chaves de ícone devolvidas por /api/finance/overview → desenhos do conjunto do Kito.
+const financeIcons = {food:'fork',entertainment:'tv',subscriptions:'cloud',home:'house',transport:'car',health:'heart',
+  education:'book',shopping:'bag',taxes:'receipt',transfer:'transfer',other:'dots','income-salary':'coins',
+  'income-freelance':'briefcase','income-refund':'refresh','income-investment':'trendUp','income-other':'income'};
+// Bloco de ícone de uma categoria vinda do backend ({name, icon, tone}); recorre ao mapa local quando faltar algo.
+function finTile(entry, options){
+  const local=categoryVisual(entry?.name);
+  return iconTile(financeIcons[entry?.icon]||local.icon, TONES.has(entry?.tone)?entry.tone:local.tone, options);
+}
+// Variação entre dois meses em linguagem simples. goodWhenUp define se subir é bom (entradas) ou ruim (gastos).
+function monthTrend(changePercent, changeCents, {goodWhenUp=true, hasData=true}={}){
+  if(!hasData || changeCents==null)return null;
+  if(changeCents===0)return {direction:'flat',label:'igual ao mês anterior'};
+  const up=changeCents>0;
+  const amount=changePercent==null?displayMoney(Math.abs(changeCents)):`${Math.abs(changePercent).toLocaleString('pt-BR',{maximumFractionDigits:1})}%`;
+  return {direction:up?'up':'down',mood:up===goodWhenUp?'good':'bad',label:`${up?'+':'−'}${hideBalances&&changePercent==null?'••':amount} vs. mês anterior`};
+}
+const monthShort = month => { const label=new Intl.DateTimeFormat('pt-BR',{month:'short'}).format(new Date(`${month}-01T12:00:00`)).replace('.',''); return label.charAt(0).toUpperCase()+label.slice(1); };
+// Entradas x saídas por mês: duas colunas por grupo, verde e laranja.
+function pairChart(history, {height=168, label='Entradas e saídas por mês'}={}){
+  if(!history?.length)return '';
+  const max=Math.max(1,...history.flatMap(m=>[m.incomeCents,m.expenseCents]));
+  const col=16,inner=4,gap=26,group=col*2+inner,width=history.length*(group+gap)-gap,chartH=height-24;
+  const bar=(x,value,cls,title)=>{const h=value?Math.max(3,Math.round(value/max*(chartH-8))):0;
+    return `<rect class="bar ${cls}" x="${x}" y="${chartH-h}" width="${col}" height="${h}" rx="4"><title>${escapeHTML(title)}</title></rect>`;};
+  const groups=history.map((m,i)=>{const x=i*(group+gap);
+    return `<g>${bar(x,m.incomeCents,'bar-income',`${monthLabel(m.month)} · entrou ${money(m.incomeCents)}`)}${bar(x+col+inner,m.expenseCents,'bar-expense',`${monthLabel(m.month)} · saiu ${money(m.expenseCents)}`)}<text x="${x+group/2}" y="${height-6}" text-anchor="middle">${escapeHTML(monthShort(m.month))}</text></g>`;}).join('');
+  return `<svg class="chart pair-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeHTML(label)}"><line class="gridline" x1="0" x2="${width}" y1="${chartH+.5}" y2="${chartH+.5}"/>${groups}</svg>`;
+}
+// Ritmo do mês: gastos por dia em colunas (com escala) e o saldo acumulado como linha,
+// em faixa própria acima das colunas, com o valor final rotulado.
+function dailyChart(days, {height=160, label='Gastos por dia e saldo acumulado'}={}){
+  if(!days?.length)return '';
+  const col=10,gap=4,left=0,plotW=days.length*(col+gap)-gap,labelW=74,width=plotW+labelW,base=height-20;
+  const lineTop=10,lineBottom=Math.round(height*.38),barTop=lineBottom+14;
+  const maxSpend=Math.max(1,...days.map(d=>d.expenseCents));
+  const past=days.filter(d=>!d.future);
+  const balances=past.map(d=>d.balanceCents);
+  const lo=Math.min(0,...balances),hi=Math.max(0,...balances),span=Math.max(1,hi-lo);
+  const y=v=>lineBottom-((v-lo)/span)*(lineBottom-lineTop);
+  const bars=days.map((d,i)=>{const h=d.expenseCents?Math.max(2,Math.round(d.expenseCents/maxSpend*(base-barTop))):0;
+    return `<rect class="bar bar-expense${d.future?' is-future':''}" x="${left+i*(col+gap)}" y="${base-h}" width="${col}" height="${h}" rx="2.5"><title>${escapeHTML(fmtDate(d.date))}: saiu ${escapeHTML(money(d.expenseCents))}${d.incomeCents?`, entrou ${escapeHTML(money(d.incomeCents))}`:''}</title></rect>`;}).join('');
+  const px=i=>(left+i*(col+gap)+col/2);
+  const points=past.map((d,i)=>`${px(i).toFixed(1)},${y(d.balanceCents).toFixed(1)}`).join(' ');
+  const last=past.at(-1);
+  const lastLabel=last?`<circle class="balance-dot" cx="${px(past.length-1).toFixed(1)}" cy="${y(last.balanceCents).toFixed(1)}" r="3"/><text class="chart-value" x="${(plotW+6).toFixed(1)}" y="${(y(last.balanceCents)+4).toFixed(1)}">${escapeHTML(hideBalances?'••••':compactMoney(last.balanceCents))}</text>`:'';
+  const zero=lo<0&&hi>0?`<line class="gridline is-zero" x1="0" x2="${plotW}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>`:'';
+  const ticks=[0,9,19,days.length-1].filter((v,i,a)=>v<days.length&&a.indexOf(v)===i)
+    .map(i=>`<text x="${i===0?0:px(i)}" y="${height-5}" text-anchor="${i===0?'start':'middle'}">${Number(days[i].date.slice(8))}</text>`).join('');
+  const scale=`<line class="gridline" x1="0" x2="${plotW}" y1="${barTop}" y2="${barTop}"/><text class="chart-axis" x="${(plotW+6).toFixed(1)}" y="${barTop+4}">${escapeHTML(hideBalances?'••••':compactMoney(maxSpend))}/dia</text><line class="gridline" x1="0" x2="${plotW}" y1="${base+.5}" y2="${base+.5}"/>`;
+  return `<svg class="chart daily-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${escapeHTML(label)}">${scale}${zero}${bars}${points?`<polyline class="balance-line" points="${points}" fill="none"/>`:''}${lastLabel}${ticks}</svg>`;
+}
+// Chips de filtro (mesma assinatura do controle segmentado).
+const chips = (options, selected, action, label) =>
+  `<div class="chip-row" role="group" aria-label="${escapeHTML(label)}">${options.map(([value,text])=>`<button type="button" class="chip" data-action="${escapeHTML(action)}" data-value="${escapeHTML(value)}" aria-pressed="${value===selected}">${escapeHTML(text)}</button>`).join('')}</div>`;
 
 async function api(path, data) {
   const options = data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify(data)};
@@ -147,18 +333,28 @@ let pendingRefreshRender = false;
 async function load({silent=false,forceRender=false}={}) {
   const requestId=++loadRequestId;
   const day=localDay();
-  const paths=[`/api/hub?day=${day}`,'/api/opportunities',...(silent?[]:['/api/pc']),'/api/activity',`/api/banking?month=${day.slice(0,7)}`];
-  const results=await Promise.allSettled(paths.map(path=>api(path)));
+  const currentMonth=day.slice(0,7);
+  const selectedMonth=state.financeMonth||currentMonth;
+  const requests={hub:`/api/hub?day=${day}`,jobs:'/api/opportunities',...(silent?{}:{pc:'/api/pc'}),activity:'/api/activity',
+    bank:`/api/banking?month=${currentMonth}`,finance:`/api/finance/overview?month=${currentMonth}`,
+    ...(selectedMonth!==currentMonth?{financeSelected:`/api/finance/overview?month=${selectedMonth}`}:{})};
+  const keys=Object.keys(requests);
+  const settled=await Promise.allSettled(keys.map(key=>api(requests[key])));
   if(requestId!==loadRequestId)return false;
-  const [hubResult,jobsResult,pcResult,activityResult,bankResult]=silent?
-    [results[0],results[1],null,results[2],results[3]]:results;
-  const before=silent?JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError]):null;
+  const results=settled;
+  const result=Object.fromEntries(keys.map((key,i)=>[key,settled[i]]));
+  const {hub:hubResult,jobs:jobsResult,pc:pcResult,activity:activityResult,bank:bankResult,finance:financeResult,financeSelected}=result;
+  const before=silent?JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview]):null;
   if(hubResult.status==='fulfilled')state.hub=hubResult.value;
-  if(jobsResult.status==='fulfilled'){state.jobs=jobsResult.value.items;state.counts=Object.fromEntries(jobsResult.value.stats.map(s=>[s.status,s.count]));}
+  if(jobsResult.status==='fulfilled'){state.jobs=jobsResult.value.items;state.counts=Object.fromEntries(jobsResult.value.stats.map(s=>[s.status,s.count]));state.resumeFolder=jobsResult.value.resume_folder||'';}
   if(pcResult?.status==='fulfilled')state.pc=pcResult.value;
   if(activityResult.status==='fulfilled')state.activity=activityResult.value;
   if(bankResult.status==='fulfilled')state.banking=bankResult.value;
   state.bankLoadError=bankResult.status==='rejected';
+  if(financeResult.status==='fulfilled'){state.financeCurrent=financeResult.value;state.financeError='';}
+  else state.financeError=financeResult.reason?.message||'Não foi possível calcular o resumo financeiro.';
+  if(financeSelected?.status==='fulfilled')state.financeOverview=financeSelected.value;
+  else if(selectedMonth===currentMonth&&financeResult.status==='fulfilled')state.financeOverview=financeResult.value;
   const errors=results.filter(r=>r.status==='rejected');
   if(errors.length && !silent)toast(errors[0].reason.message,'error');
   if(hubResult.status==='rejected' && jobsResult.status==='rejected'){
@@ -173,7 +369,7 @@ async function load({silent=false,forceRender=false}={}) {
   lastLoadedAt=Date.now();
   const bankStatus=state.bankLoadError?' · Bancos indisponíveis':state.bankSyncError&&connectedBanks()?' · Falha na sincronização bancária':' · Dados locais';
   $('#footer-sync').textContent=`${errors.length?'Leitura parcial':'Dados locais consultados'} às ${new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}${bankStatus}`;
-  if(!silent || forceRender || before!==JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError])){
+  if(!silent || forceRender || before!==JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview])){
     if(silent && editingInProgress()){
       pendingRefreshRender=true;
       return errors.length===0;
@@ -305,9 +501,11 @@ document.addEventListener('keydown',event=>{
     else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
   }
 });
+let lastRenderedView=null;
+let viewEnterTimer=0;
 function spaceForView(){return state.hub?.spaces?.find(s=>`space-${s.id}`===state.view);}
 function renderSpaceNav(){
-  $('#space-nav').innerHTML=(state.hub.spaces.length?'<p class="nav-label nav-label-custom">SEUS ESPAÇOS</p>':'')+state.hub.spaces.map(s=>`<a href="#space-${s.id}" data-view="space-${s.id}" class="nav-link custom-nav" title="${escapeHTML(s.title)}" aria-label="${escapeHTML(s.title)}" data-tip="${escapeHTML(s.title)}"><span class="custom-nav-mark"></span><span>${text(s.title)}</span></a>`).join('');
+  $('#space-nav').innerHTML=(state.hub.spaces.length?'<p class="nav-label nav-label-custom">Seus espaços</p>':'')+state.hub.spaces.map(s=>`<a href="#space-${s.id}" data-view="space-${s.id}" class="nav-link custom-nav" title="${escapeHTML(s.title)}" aria-label="${escapeHTML(s.title)}" data-tip="${escapeHTML(s.title)}"><span class="custom-nav-mark"></span><span>${text(s.title)}</span></a>`).join('');
 }
 function render(){
   if(!state.hub)return;
@@ -323,6 +521,14 @@ function render(){
   document.title=`${label} · Kito`;
   $$('.nav-link').forEach(el=>{const active=el.dataset.view===state.view;el.classList.toggle('active',active);if(active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
   main.innerHTML=chosen?spaceView(chosen):views[state.view]();
+  // Larguras proporcionais via propriedade CSS (a CSP não permite style="" no HTML gerado).
+  main.querySelectorAll('[data-flow]').forEach(el=>el.style.setProperty('--flow',`${Math.max(0,Math.min(100,Number(el.dataset.flow)||0))}%`));
+  // Entrada curta só quando a página muda; atualizações silenciosas não animam.
+  if(lastRenderedView!==state.view){
+    main.classList.remove('view-enter');
+    if(lastRenderedView!==null){void main.offsetWidth;main.classList.add('view-enter');clearTimeout(viewEnterTimer);viewEnterTimer=setTimeout(()=>main.classList.remove('view-enter'),420);}
+    lastRenderedView=state.view;
+  }
   if(state.updates?.updateAvailable){
     main.insertAdjacentHTML('afterbegin',`<aside class="update-banner" role="status"><div><strong>Nova versão do Kito disponível · ${escapeHTML(state.updates.latestVersion)}</strong><span>Você está usando a versão ${escapeHTML(state.updates.currentVersion)}. Baixe a mais recente para continuar atualizado.</span></div><button type="button" class="button primary" data-action="download-update">${icon('download',17)} Baixar atualização</button></aside>`);
   }
@@ -375,13 +581,48 @@ function render(){
 function pageHeading(title,subtitle,action='') {return `<section class="page-heading"><div><h1>${title}</h1><p>${subtitle}</p></div>${action}</section>`;}
 function sectionLink(view,label='Ver tudo'){return `<a class="section-link" href="#${view}" data-view="${view}">${label} ${icon('arrow',15)}</a>`;}
 const isInternship = j => /estagi(?:o|ari[oa])|\bintern(?:ship)?\b/i.test(`${j.title||''} ${j.contract_type||''}`.normalize('NFD').replace(/[\u0300-\u036f]/g,''));
-function jobRow(j,compact=false){return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}"><span class="job-monogram">${escapeHTML((j.company||'?').slice(0,1).toUpperCase())}</span><span class="job-name"><strong>${text(j.title)}</strong><small>${text(j.company)}<span class="middle-dot">·</span>${text(j.contract_type||j.source||'Oportunidade')}${Number.isInteger(j.match_score)?`<span class="job-match"><span class="middle-dot">·</span>${j.match_score}/100 aderência</span>`:''}</small>${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${statusBadge(j.status)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;}
+// Destaques que a triagem salvou em match_reason ("Cargo cita motion · Trabalho remoto. Confira...").
+function jobHighlights(j){
+  // Vagas novas trazem os destaques em campo próprio; as antigas usam o texto de match_reason.
+  if(j.match_highlights?.highlights?.length)return j.match_highlights.highlights.filter(item=>item.length<=60).slice(0,6);
+  const raw=String(j.match_reason||'').replace(/\.?\s*Confira os requisitos.*$/i,'').trim();
+  if(!raw.includes(' · '))return [];
+  return raw.split(' · ').map(item=>item.trim()).filter(item=>item&&item.length<=60).slice(0,6);
+}
+const scoreTone = score => score>=80?'green':score>=60?'blue':'gray';
+// Inicial da empresa num bloco colorido; o tom sai de um hash do nome, então é estável entre telas.
+const COMPANY_TONES=['blue','indigo','purple','pink','red','orange','yellow','green','mint','teal','cyan','brown'];
+function companyTile(name,{size=''}={}){
+  const label=String(name||'?').trim()||'?';
+  let hash=0;for(const ch of label.toLocaleLowerCase('pt-BR'))hash=(hash*31+ch.codePointAt(0))>>>0;
+  return `<span class="icon-tile company-tile ${toneClass(COMPANY_TONES[hash%COMPANY_TONES.length])}${size?` ${size}`:''}" aria-hidden="true">${escapeHTML(label.slice(0,1).toLocaleUpperCase('pt-BR'))}</span>`;
+}
+function jobRow(j,compact=false){
+  const score=Number.isInteger(j.match_score)?j.match_score:null;
+  const highlights=compact?[]:jobHighlights(j).slice(0,3);
+  const place=j.location||j.contract_type;
+  const meta=`${text(j.company)}${place?`<span class="middle-dot">·</span>${escapeHTML(place)}`:''}${!compact&&j.source?`<span class="middle-dot">·</span>${escapeHTML(j.source)}`:''}${compact&&score!==null?`<span class="job-match"><span class="middle-dot">·</span>${score}/100 aderência</span>`:''}`;
+  const chipsMarkup=highlights.length?`<span class="job-highlights">${highlights.map(h=>`<span class="job-highlight">${escapeHTML(h)}</span>`).join('')}</span>`:'';
+  const scoreMarkup=!compact&&score!==null?`<span class="job-score ${toneClass(scoreTone(score))}" title="Aderência estimada">${ringMeter(score,{tone:scoreTone(score),size:28,stroke:3.5,label:`${score} de 100`})}<span>${score}/100 aderência</span></span>`:'';
+  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${statusBadge(j.status)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
+}
 function taskRow(t,compact=false){const overdue=!t.done&&t.due_date&&t.due_date.slice(0,10)<localDay();return `<div class="task-row ${t.done?'completed':''} ${overdue?'task-overdue':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-task" data-id="${t.id}" ${t.done?'checked':''}><span class="task-line"><strong>${text(t.title)}</strong><small>${overdue?'Atrasada · ':''}${t.due_date?fmtDate(t.due_date):'Sem prazo'}${t.priority==='high'?' · Prioridade alta':''}</small></span></label>${compact?'':`<button data-action="delete-task" data-id="${t.id}" class="quiet-icon" aria-label="Excluir tarefa ${escapeHTML(t.title)}" title="Excluir tarefa">${icon('trash',16)}</button>`}</div>`;}
 function routineRow(r,compact=false){return `<div class="task-row ${r.done?'completed':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="task-line"><strong>${text(r.title)}</strong><small>${r.time||'Sem horário'}</small></span></label>${compact?'':`<button data-action="delete-routine" data-id="${r.id}" class="quiet-icon" aria-label="Excluir ${escapeHTML(r.title)}" title="Excluir atividade">${icon('trash',16)}</button>`}</div>`;}
 function overviewFinance(){
   const manual=state.hub.finance;
   const items=state.banking?.items||[];
   const hasImportedBank=items.some(item=>item.last_synced_at);
+  const ov=state.financeCurrent;
+  if(ov?.totals){
+    // Visão unificada: lançamentos manuais e bancos, já sem transferências internas.
+    const bank=ov.sources?.bank||{};
+    const dates=items.map(item=>Date.parse(item.last_synced_at)).filter(Number.isFinite);
+    const source=state.bankLoadError?'Bancos · consulta indisponível':state.bankSyncError?'Bancos · atualização falhou':
+      items.length&&(bank.stale||items.some(item=>item.last_error||!item.last_synced_at))?'Bancos e lançamentos manuais · conexão pendente':
+      hasImportedBank&&dates.length?`Bancos e lançamentos manuais · consultados em ${fmtTime(new Date(Math.min(...dates)).toISOString())}`:'Registros manuais';
+    return {balance:ov.totals.netCents,income:ov.totals.incomeCents,expense:ov.totals.expenseCents,
+      top:ov.categories?.[0]||null,trend:ov.comparison,source,bank:hasImportedBank};
+  }
   if(!hasImportedBank || !state.banking?.insights){
     return {balance:manual.balance,income:manual.income,expense:manual.expense,
       source:items.length?'Registros manuais · bancos aguardando sincronização':'Registros manuais',bank:false};
@@ -398,65 +639,65 @@ function overviewView(){
   const h=state.hub,jobs=state.jobs,pending=state.counts.pending_review||0;
   const finances=overviewFinance();
   const activeTasks=h.tasks.filter(t=>!t.done),doneR=h.routines.filter(r=>r.done).length;
-  const greeting=new Date().getHours()<12?'Bom dia':new Date().getHours()<18?'Boa tarde':'Boa noite';
+  const hour=new Date().getHours();
+  const greeting=hour<5?'Boa noite':hour<12?'Bom dia':hour<18?'Boa tarde':'Boa noite';
   const completedTasks=h.tasks.length-activeTasks.length;
   const taskProgress=percent(completedTasks,h.tasks.length);
   const routineProgress=percent(doneR,h.routines.length);
-  const pendingRatio=percent(pending,jobs.length);
   const today=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
-  const agenda=[...h.routines].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')).slice(0,5);
+  const agenda=[...h.routines].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')).slice(0,6);
+  const overdue=activeTasks.filter(t=>t.due_date&&t.due_date.slice(0,10)<localDay()).length;
+  const summary=[
+    activeTasks.length?`<strong>${activeTasks.length} ${activeTasks.length===1?'tarefa aberta':'tarefas abertas'}</strong>${overdue?` (${overdue} ${overdue===1?'atrasada':'atrasadas'})`:''}`:'nenhuma tarefa pendente',
+    pending?`<strong>${pending} ${pending===1?'vaga para revisar':'vagas para revisar'}</strong>`:'',
+    h.routines.length?`${doneR} de ${h.routines.length} ${h.routines.length===1?'hábito feito':'hábitos feitos'}`:''
+  ].filter(Boolean);
+  const summaryText=summary.length>1?`${summary.slice(0,-1).join(', ')} e ${summary.at(-1)}`:summary[0];
+  const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long'}).format(new Date());
+  const todayLabel=today.charAt(0).toUpperCase()+today.slice(1);
   return `<section class="dashboard-intro">
     <div class="intro-content">
-      <div class="greeting"><span class="greeting-dot"></span> ${greeting} · ${escapeHTML(today)}</div>
-      <h1>Seu dia, num lugar só.</h1>
-      <p>O que importa hoje, à sua maneira.</p>
-      <div class="intro-actions">${button('Ver oportunidades','go-vagas','briefcase')}${button('Nova tarefa','add-task','plus','button outline')}</div>
+      <h1>${greeting}</h1>
+      <p>${escapeHTML(todayLabel)}. Você tem ${summaryText}.</p>
     </div>
-    <div class="intro-side">
-      <div class="intro-side-text"><div class="intro-side-top"><span>REVISÃO DE CANDIDATURAS</span>${icon('inbox',17)}</div><strong class="intro-counter">${String(pending).padStart(2,'0')}</strong><p>${pending===1?'oportunidade aguardando':'oportunidades aguardando'} sua decisão</p><span class="intro-foot">${jobs.length} ${jobs.length===1?'oportunidade registrada':'oportunidades registradas'}</span></div>
-      <div class="decision-gauge" role="img" aria-label="${pendingRatio}% das oportunidades aguardando revisão"><span>${pendingRatio}<small>%</small></span></div>
-    </div>
+    <div class="intro-actions">${button('Nova tarefa','add-task','plus')}${button('Ver vagas','go-vagas','briefcase','button outline')}</div>
   </section>
-  <section class="overview-stats" aria-label="Resumo">
+  <section class="overview-stats" aria-label="Resumo do dia">
     <div class="stat-cell">
-      <div class="stat-heading">${icon('check',16)}<span>Tarefas em aberto</span></div>
-      <strong>${String(activeTasks.length).padStart(2,'0')}</strong>
-      <small>${completedTasks} concluídas de ${h.tasks.length}</small>
-      <progress class="progress-meter metric-progress" value="${taskProgress}" max="100" aria-label="${taskProgress}% das tarefas concluídas"></progress>
-      <span class="metric-caption">${taskProgress}% concluído</span>
+      <div class="stat-heading">${iconTile('checklist','orange',{size:'sm'})}<span>Tarefas em aberto</span></div>
+      <strong>${activeTasks.length}</strong>
+      <small>${completedTasks} de ${h.tasks.length} concluídas</small>
+      <progress class="progress-meter metric-progress meter tone-orange" value="${taskProgress}" max="100" aria-label="${taskProgress}% das tarefas concluídas"></progress>
     </div>
     <div class="stat-cell">
-      <div class="stat-heading">${icon('calendar',16)}<span>Rotina de hoje</span></div>
-      <strong>${doneR}<em> / ${h.routines.length}</em></strong>
-      <small>${h.routines.length?'atividades realizadas':'Nenhuma atividade criada'}</small>
-      <progress class="progress-meter metric-progress" value="${routineProgress}" max="100" aria-label="${routineProgress}% da rotina concluída"></progress>
-      <span class="metric-caption">${routineProgress}% do dia</span>
+      <div class="stat-heading">${iconTile('repeat','teal',{size:'sm'})}<span>Rotina de hoje</span></div>
+      <strong>${doneR}<em>/${h.routines.length}</em></strong>
+      <small>${h.routines.length?`${routineProgress}% do dia concluído`:'Nenhum hábito criado'}</small>
+      <progress class="progress-meter metric-progress meter tone-teal" value="${routineProgress}" max="100" aria-label="${routineProgress}% da rotina concluída"></progress>
     </div>
     <div class="stat-cell">
-       <div class="stat-heading">${icon('wallet',16)}<span>Resultado do mês</span></div>
-       <strong class="amount-stat">${displayMoney(finances.balance)}</strong>
-       <small>${escapeHTML(finances.source)}</small>
+      <div class="stat-heading">${iconTile('wallet','green',{size:'sm'})}<span>Resultado de ${escapeHTML(monthName)}</span></div>
+      <strong class="amount-stat">${displayMoney(finances.balance)}</strong>
       <div class="money-track" aria-label="Proporção de entradas e saídas"><span class="money-income"></span><span class="money-expense"></span></div>
       <span class="metric-caption"><span class="money-key income-key"></span> Entradas <span class="money-key expense-key"></span> Saídas</span>
     </div>
     <div class="stat-cell">
-      <div class="stat-heading">${icon('monitor',16)}<span>Memória utilizada</span></div>
+      <div class="stat-heading">${iconTile('monitor','gray',{size:'sm'})}<span>Memória em uso</span></div>
       <strong data-pc-value="overview-memory">${state.pc?.memory_percent??'—'}<em>${state.pc?'%':''}</em></strong>
-      <small>Uso atual do computador</small>
-      <progress data-pc-meter="overview-memory" class="progress-meter metric-progress" value="${state.pc?.memory_percent||0}" max="100" aria-label="Uso da memória"></progress>
-      <span class="metric-caption">Monitoramento local</span>
+      <small>Neste computador agora</small>
+      <progress data-pc-meter="overview-memory" class="progress-meter metric-progress meter tone-blue" value="${state.pc?.memory_percent||0}" max="100" aria-label="Uso da memória"></progress>
     </div>
   </section>
-  <div class="dashboard-grid"><div class="dashboard-main"><section class="panel review-panel">${cardHeading('Caixa de entrada',sectionLink('vagas'))}<p class="panel-description">Oportunidades encontradas e decisões recentes.</p><div class="job-list">${jobs.length?jobs.slice(0,4).map(j=>jobRow(j,true)).join(''):empty('Nenhuma oportunidade ainda','Salve uma vaga pelo link do anúncio para começar a acompanhar suas candidaturas.','add-job','Adicionar vaga')}</div></section>
-  <section class="panel tasks-panel">${cardHeading('Em andamento',sectionLink('tasks','Tarefas'))}<p class="panel-description">O que você ainda precisa resolver.</p><div class="task-list">${activeTasks.length?activeTasks.slice(0,4).map(t=>taskRow(t,true)).join(''):empty('Lista em dia','Nenhuma tarefa pendente.','add-task','Criar tarefa')}</div></section></div>
-  <div class="dashboard-aside"><section class="panel routine-panel">${cardHeading('Sua rotina',sectionLink('routine'))}<div class="progress-header"><strong>${doneR} de ${h.routines.length}</strong><span>${percent(doneR,h.routines.length)}%</span></div><progress class="progress-meter" value="${percent(doneR,h.routines.length)}" max="100" aria-label="Progresso da rotina"></progress><div class="mini-routines">${h.routines.length?h.routines.slice(0,3).map(r=>routineRow(r,true)).join(''):'<p class="empty-small">Adicione hábitos para acompanhar seus dias.</p>'}</div></section>
-  <section class="panel finance-panel">${cardHeading('Finanças',state.hub.modules.finance?sectionLink('finance'):'')}<span class="finance-label">RESULTADO EM ${escapeHTML(new Intl.DateTimeFormat('pt-BR',{month:'short'}).format(new Date()).replace('.','').toUpperCase())}</span><strong class="finance-balance">${displayMoney(finances.balance)}</strong><div class="finance-split"><span>${icon('arrow',15)} Entradas <strong>${displayMoney(finances.income)}</strong></span><span>${icon('arrow',15)} Saídas <strong>${displayMoney(finances.expense)}</strong></span></div><small class="finance-source">${escapeHTML(finances.source)}</small>${balanceButton()}</section>
-  <section class="panel pc-panel">${cardHeading('Este computador',sectionLink('pc','Detalhes'))}<div class="pc-mini"><div><span>CPU</span><strong data-pc-value="mini-cpu">${state.pc?.cpu_percent===null?'—':(state.pc?.cpu_percent??'—')+'%'}</strong></div><progress data-pc-meter="mini-cpu" class="progress-meter compact" value="${state.pc?.cpu_percent||0}" max="100" aria-label="Uso da CPU"></progress><div><span>MEMÓRIA</span><strong data-pc-value="mini-memory">${state.pc?.memory_percent??'—'}%</strong></div><progress data-pc-meter="mini-memory" class="progress-meter compact" value="${state.pc?.memory_percent||0}" max="100" aria-label="Uso da memória"></progress></div></section></div></div>
-  ${h.shortcuts.length?`<section class="overview-shortcuts"><div class="shortcuts-heading"><h2>Acesso rápido</h2>${sectionLink('shortcuts','Gerenciar')}</div><div class="shortcut-inline">${h.shortcuts.slice(0,5).map(s=>`<a target="_blank" rel="noopener noreferrer" href="${escapeHTML(s.url)}">${icon('external',15)}${text(s.label)}</a>`).join('')}</div></section>`:''}
-  <section class="overview-spaces"><div class="shortcuts-heading"><h2>Seus espaços</h2>${sectionLink('spaces','Ver todos')}</div><p class="panel-description">Organize qualquer assunto com notas, checklists e links.</p><div class="shortcut-inline">${h.spaces.slice(0,4).map(s=>`<a href="#space-${s.id}" data-view="space-${s.id}">${icon('overview',15)}${text(s.title)}</a>`).join('')}<button class="space-quick-add" data-action="add-space">${icon('plus',15)} Novo espaço</button></div></section>
+  <div class="dashboard-grid"><div class="dashboard-main"><section class="panel review-panel">${cardHeading(`Vagas${pending?`<span class="panel-count">${pending} para revisar</span>`:''}`,sectionLink('vagas'))}<div class="job-list">${jobs.length?jobs.slice(0,4).map(j=>jobRow(j,true)).join(''):empty('Nenhuma vaga ainda','Salve uma vaga pelo link do anúncio para acompanhar a candidatura.','add-job','Adicionar vaga')}</div></section>
+  <section class="panel tasks-panel">${cardHeading('Em andamento',sectionLink('tasks','Tarefas'))}<div class="task-list">${activeTasks.length?activeTasks.slice(0,5).map(t=>taskRow(t,true)).join(''):empty('Tudo em dia','Nenhuma tarefa pendente.','add-task','Criar tarefa')}</div></section></div>
+  <div class="dashboard-aside"><section class="panel routine-panel">${cardHeading('Rotina',sectionLink('routine'))}<div class="progress-header"><span><strong>${doneR} de ${h.routines.length}</strong> feitos hoje</span><span>${routineProgress}%</span></div><progress class="progress-meter meter tone-teal" value="${routineProgress}" max="100" aria-label="Progresso da rotina"></progress><div class="mini-routines">${h.routines.length?h.routines.slice(0,3).map(r=>routineRow(r,true)).join(''):'<p class="empty-small">Adicione hábitos para acompanhar seus dias.</p>'}</div></section>
+  <section class="panel finance-panel">${cardHeading('Finanças',state.hub.modules.finance?sectionLink('finance'):'')}<span class="finance-label">Resultado de ${escapeHTML(monthName)}</span><strong class="finance-balance">${displayMoney(finances.balance)}</strong><div class="finance-split"><span>Entrou <strong>${displayMoney(finances.income)}</strong></span><span>Saiu <strong>${displayMoney(finances.expense)}</strong></span></div>${finances.top?`<div class="finance-top-category">${finTile(finances.top,{size:'sm',round:true})}<span>Maior gasto: <strong>${escapeHTML(finances.top.name)}</strong></span><span class="finance-top-value">${displayMoney(finances.top.amountCents)}</span></div>`:''}<small class="finance-source">${escapeHTML(finances.source)}</small>${balanceButton()}</section>
+  <section class="panel pc-panel">${cardHeading('Este computador',sectionLink('pc','Detalhes'))}<div class="pc-mini"><div><span>CPU</span><strong data-pc-value="mini-cpu">${state.pc?.cpu_percent===null?'—':(state.pc?.cpu_percent??'—')+'%'}</strong></div><progress data-pc-meter="mini-cpu" class="progress-meter compact meter tone-blue" value="${state.pc?.cpu_percent||0}" max="100" aria-label="Uso da CPU"></progress><div><span>Memória</span><strong data-pc-value="mini-memory">${state.pc?.memory_percent??'—'}%</strong></div><progress data-pc-meter="mini-memory" class="progress-meter compact meter tone-purple" value="${state.pc?.memory_percent||0}" max="100" aria-label="Uso da memória"></progress></div></section></div></div>
+  ${h.shortcuts.length?`<section class="overview-shortcuts"><div class="shortcuts-heading"><h2>Acesso rápido</h2>${sectionLink('shortcuts','Gerenciar')}</div><div class="shortcut-inline">${h.shortcuts.slice(0,6).map(s=>`<a target="_blank" rel="noopener noreferrer" href="${escapeHTML(s.url)}">${icon('external',15)}${text(s.label)}</a>`).join('')}</div></section>`:''}
+  <section class="overview-spaces"><div class="shortcuts-heading"><h2>Espaços</h2>${sectionLink('spaces','Ver todos')}</div><div class="shortcut-inline">${h.spaces.slice(0,4).map(s=>`<a href="#space-${s.id}" data-view="space-${s.id}">${icon('folder',15)}${text(s.title)}</a>`).join('')}<button class="space-quick-add" data-action="add-space">${icon('plus',15)} Novo espaço</button></div></section>
   <section class="panel overview-agenda" aria-label="Agenda de hoje">
-    <div class="agenda-heading"><div><span class="agenda-kicker">SUA ROTINA</span><h2>Agenda de hoje</h2></div><div class="agenda-actions"><span>${escapeHTML(today)}</span>${sectionLink('routine','Abrir rotina')}</div></div>
-    <div class="agenda-track">${agenda.length?agenda.map(r=>`<label class="agenda-slot ${r.done?'is-done':''}"><span class="agenda-slot-time">${escapeHTML(r.time||'Sem horário')}</span><span class="agenda-slot-row"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="agenda-slot-title" title="${escapeHTML(r.title)}">${text(r.title)}</span></span><span class="agenda-slot-status"><span></span>${r.done?'Concluída':'Pendente'}</span></label>`).join(''):`<div class="agenda-empty"><span>Sem atividades para hoje.</span>${button('Adicionar atividade','add-routine','plus','button outline')}</div>`}</div>
+    <div class="agenda-heading"><h2>Agenda de hoje</h2><div class="agenda-actions">${sectionLink('routine','Abrir rotina')}</div></div>
+    <div class="agenda-track">${agenda.length?agenda.map(r=>`<label class="agenda-slot ${r.done?'is-done':''}"><span class="agenda-slot-time">${escapeHTML(r.time||'Qualquer hora')}</span><span class="agenda-slot-row"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="agenda-slot-title" title="${escapeHTML(r.title)}">${text(r.title)}</span></span><span class="agenda-slot-status"><span></span>${r.done?'Concluída':'Pendente'}</span></label>`).join(''):`<div class="agenda-empty"><span>Nenhuma atividade para hoje.</span>${button('Adicionar atividade','add-routine','plus','button outline')}</div>`}</div>
   </section>`;
 }
 function filteredJobs(){
@@ -467,9 +708,10 @@ function filteredJobs(){
 function jobResultsMarkup(jobs){
   return jobs.length?jobs.map(j=>{
     const actions=[];
-    if(['pending_review','approved','needs_action','failed'].includes(j.status))actions.push(`<button type="button" class="quiet-icon" data-action="reject-job" data-id="${j.id}" title="Não tenho interesse" aria-label="Rejeitar vaga ${escapeHTML(j.title)}">${icon('close',17)}</button>`);
-    if(!['submitting','submitted'].includes(j.status))actions.push(`<button type="button" class="quiet-icon job-delete-action" data-action="delete-job" data-id="${j.id}" title="Excluir definitivamente" aria-label="Excluir vaga ${escapeHTML(j.title)}">${icon('trash',17)}</button>`);
-    return `<div class="job-list-item">${jobRow(j)}<div class="job-list-actions">${actions.join('')}</div></div>`;
+    if(['pending_review','approved','needs_action','failed'].includes(j.status))actions.push(`<button type="button" role="menuitem" data-action="reject-job" data-id="${j.id}">${icon('close',15)}<span>Descartar vaga</span></button>`);
+    if(!['submitting','submitted'].includes(j.status))actions.push(`<button type="button" role="menuitem" class="is-destructive" data-action="delete-job" data-id="${j.id}">${icon('trash',15)}<span>Excluir do histórico</span></button>`);
+    const menu=actions.length?`<details class="row-menu"><summary class="quiet-icon" aria-label="Mais ações para ${escapeHTML(j.title)}" title="Mais ações">${icon('dots',17)}</summary><div class="row-menu-pop" role="menu">${actions.join('')}</div></details>`:'';
+    return `<div class="job-list-item">${jobRow(j)}<div class="job-list-actions">${menu}</div></div>`;
   }).join(''):empty('Nenhuma vaga encontrada',state.jobs.length?'Tente outro filtro ou termo de busca.':'Adicione uma oportunidade pelo link do anúncio ou configure seus critérios de busca.','add-job','Adicionar vaga');
 }
 function updateJobResults(){
@@ -479,12 +721,12 @@ function updateJobResults(){
   table.querySelectorAll(':scope > .job-list-item, :scope > .empty-state').forEach(el=>el.remove());
   table.insertAdjacentHTML('beforeend',jobResultsMarkup(filtered));
   const note=main.querySelector('.count-note');
-  if(note)note.textContent=`${filtered.length} ${filtered.length===1?'oportunidade':'oportunidades'}`;
+  if(note)note.textContent=plural(filtered.length,'oportunidade','oportunidades');
 }
 function jobsView(){
   const filters=[['all','Todas'],['pending_review','Para revisar'],['internship','Estágios'],['approved','Aprovadas'],['submitting','Processando'],['needs_action','Ação necessária'],['failed','Falhas'],['submitted','Enviadas'],['rejected','Rejeitadas']];
   const filtered=filteredJobs();
-  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${filtered.length} ${filtered.length===1?'oportunidade':'oportunidades'}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section><p class="help-text">Use × para descartar uma vaga e a lixeira para excluí-la do histórico. Revise a candidatura antes de aprovar. Candidaturas por e-mail podem ser enviadas imediatamente pelo Gmail conectado.</p>`;
+  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
 }
 
 const mailDate = value => {
@@ -619,6 +861,10 @@ async function openMailThread(id) {
   if (requestId !== mailThreadRequestId) return;
   state.mailThread = result.thread;
   state.mailDraft = '';
+  // Ler a conversa não altera dados; marcar como lida é uma ação explícita (POST).
+  if ((state.mailStatus?.linked || []).some(link => link.threadId === result.thread.id)) {
+    await api(`/api/mail/threads/${encodeURIComponent(result.thread.id)}/read`, {}).catch(() => {});
+  }
   const status = await api('/api/mail/status');
   if (requestId === mailThreadRequestId) state.mailStatus = status;
   } finally {
@@ -656,11 +902,11 @@ function mailView() {
   const conversation = thread ? `<section class="mail-conversation" aria-label="Conversa selecionada">
       <div class="mail-conversation-top"><div><span class="mail-kicker">CONVERSA</span><h2>${text(thread.subject || '(sem assunto)')}</h2>${tracked(thread.id)?`<p>${text(tracked(thread.id).company)} · ${text(tracked(thread.id).title)}</p>`:''}</div><button type="button" class="button outline" data-action="mail-close-thread">${icon('close',15)} Fechar</button></div>
       <div class="mail-message-stack">${(thread.messages||[]).map(message=>`<article class="mail-message"><div class="mail-message-heading"><div><strong>${text(message.from)}</strong><small>Para ${text(message.to)}</small></div><time>${mailDate(message.date)}</time></div><div class="mail-message-body">${text(message.body)}</div></article>`).join('')}</div>
-      <form data-form="mail-reply" data-id="${escapeHTML(thread.id)}" class="mail-reply"><label class="form-field"><span>Responder nesta conversa</span><textarea name="message" maxlength="16000" rows="5" required placeholder="Escreva sua resposta...">${escapeHTML(state.mailDraft)}</textarea></label><div class="mail-reply-foot"><small>Enviado por ${text(status?.email || 'sua conta Gmail')} após você clicar em enviar.</small><button type="submit" class="button primary">${icon('arrow',15)} Enviar resposta</button></div></form>
+      <form data-form="mail-reply" data-id="${escapeHTML(thread.id)}" class="mail-reply"><p class="mail-reply-to">${icon('mail',15)}<span>Para: <strong>${thread.replyTo?escapeHTML(thread.replyTo):'destinatário não identificado'}</strong></span></p><label class="form-field"><span>Responder nesta conversa</span><textarea name="message" maxlength="16000" rows="5" required placeholder="Escreva sua resposta...">${escapeHTML(state.mailDraft)}</textarea></label><div class="mail-reply-foot"><small>Enviado por ${text(status?.email || 'sua conta Gmail')} após você clicar em enviar.</small><button type="submit" class="button primary">${icon('arrow',15)} Enviar resposta</button></div></form>
     </section>` : `<section class="mail-conversation mail-placeholder">${icon('inbox',28)}<h2>Selecione uma conversa</h2><p>Leia as mensagens e responda aos recrutadores aqui no Kito.</p></section>`;
 
   return `${pageHeading('Correio','Candidaturas, respostas e conversas em um só lugar.',connected?button('Sincronizar agora','mail-sync','refresh','button outline'):'')}
-    <section class="mail-summary" aria-label="Situação das candidaturas"><div><span>CONTA DE ENVIO</span><strong>${text(status?.email || 'Nenhuma conta conectada')}</strong><small><i class="mail-indicator ${connected?'is-on':''}"></i> ${connected?'Gmail conectado':state.mailCancelling?'Cancelando autorização...':state.mailConnecting?'Autorização em andamento':'Aguardando conexão'}</small></div><div><span>AGUARDANDO ENVIO</span><strong>${pending}</strong><small>Já aprovadas por e-mail</small></div><div><span>RESPOSTAS NOVAS</span><strong>${unread}</strong><small>De recrutadores acompanhados</small></div></section>
+    <section class="mail-summary" aria-label="Situação das candidaturas"><div><span>Conta de envio</span><strong>${text(status?.email || 'Nenhuma conta conectada')}</strong><small><i class="mail-indicator ${connected?'is-on':''}"></i> ${connected?'Gmail conectado':state.mailCancelling?'Cancelando autorização...':state.mailConnecting?'Autorização em andamento':'Aguardando conexão'}</small></div><div><span>Aguardando envio</span><strong>${pending}</strong><small>Já aprovadas por e-mail</small></div><div><span>Respostas novas</span><strong>${unread}</strong><small>De recrutadores acompanhados</small></div></section>
     ${state.mailError?`<div class="mail-alert" role="alert">${icon('shield',17)}<span>${text(state.mailError)}</span></div>`:''}
     ${pendingAlerts || uncertainAlerts || failedAlerts ? `<div class="mail-alert" role="status">${icon('inbox',17)}<span>${pendingAlerts ? `${pendingAlerts} ${pendingAlerts===1?'aviso de vaga aguardando envio':'avisos de vagas aguardando envio'}. ` : ''}${uncertainAlerts ? `${uncertainAlerts} ${uncertainAlerts===1?'aviso aguardando confirmação do Gmail':'avisos aguardando confirmação do Gmail'}. ` : ''}${failedAlerts ? `${failedAlerts} ${failedAlerts===1?'aviso não enviado':'avisos não enviados'} (verifique a conexão).` : ''}</span></div>` : ''}
     ${!status?`<section class="panel mail-setup"><h2>Carregando Gmail...</h2><p>Consultando o estado da conexão.</p></section>`:!connected?`<section class="panel mail-setup"><span class="mail-kicker">GMAIL · GOOGLE OAUTH</span><h2>Conecte seu e-mail de trabalho</h2><p>Autorize ${text(status.email || 'sua conta Gmail')} para enviar candidaturas aprovadas, acompanhar respostas e responder diretamente pelo aplicativo.</p>
@@ -670,8 +916,8 @@ function mailView() {
           ? `<form data-form="mail-configure" class="mail-config-form"><p>O Client ID já está salvo. Informe o Client Secret correspondente para concluir a configuração.</p><label class="form-field"><span>Client Secret do Google OAuth</span><input type="password" name="clientSecret" placeholder="Cole o Client Secret gerado pelo Google" required autocomplete="new-password" spellcheck="false" maxlength="512"></label><button type="submit" class="button primary">${icon('check',16)} Salvar Client Secret</button></form>`
           : `<div class="mail-connect-actions"><button type="button" class="button primary" data-action="mail-connect" ${state.mailConnecting || state.mailCancelling?'disabled':''}>${icon('link',16)} ${state.mailConnecting?'Aguardando autorização...':'Conectar Gmail'}</button>${state.mailConnecting?`<button type="button" class="button outline" data-action="mail-connect-cancel" ${state.mailCancelling?'disabled':''}>${state.mailCancelling?'Cancelando...':'Cancelar'}</button>`:''}</div><details class="mail-change-config"><summary>Alterar credenciais OAuth</summary><form data-form="mail-configure" class="mail-config-form"><label class="form-field"><span>Novo Client ID (opcional)</span><input type="text" name="clientId" autocomplete="off" spellcheck="false" maxlength="220" placeholder="Deixe vazio para manter o atual"></label><label class="form-field"><span>Client Secret</span><input type="password" name="clientSecret" placeholder="Informe o novo Client Secret" required autocomplete="new-password" spellcheck="false" maxlength="512"></label><button type="submit" class="button outline">Atualizar credenciais</button></form></details>`
       }      <p class="mail-setup-guide">No Google Cloud, ative a Gmail API, configure a tela de consentimento OAuth e crie um ID OAuth do tipo <strong>Aplicativo para computador</strong>. O Google gera um Client ID e um Client Secret para esse cliente. Informe os dois campos. O segredo fica protegido pelo armazenamento criptografado do Windows. Se o projeto estiver em modo de teste, inclua ${text(status.email || 'sua conta Gmail')} como usuário de teste.</p></section>`:`<div class="mail-connected-bar"><div>${icon('check',17)} <span>Conta autorizada. As candidaturas aprovadas por e-mail são processadas automaticamente.</span></div><button type="button" data-action="mail-disconnect" class="button subtle">Desconectar</button></div>
-      ${linked.length?`<section class="panel mail-tracked"><div class="card-heading"><h2>Conversas de candidaturas</h2><span class="tiny-note">${linked.length} acompanhadas</span></div><div class="mail-tracked-list">${linked.map(link=>`<button type="button" class="mail-tracked-item" data-action="mail-open-thread" data-id="${escapeHTML(link.threadId)}"><span><strong>${text(link.company)}</strong><small>${text(link.title)}</small></span>${link.unread?'<span class="mail-new-label">Nova resposta</span>':icon('chevron',16)}</button>`).join('')}</div></section>`:''}
-      <section class="mail-layout"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${state.mailThreads.length} conversas</span>`}</div><div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':'Nenhuma conversa encontrada.'}</div>`}</div></div>${conversation}</section>`}
+      ${linked.length?`<section class="panel mail-tracked"><div class="card-heading"><h2>Conversas de candidaturas</h2><span class="tiny-note">${plural(linked.length,'acompanhada','acompanhadas')}</span></div><div class="mail-tracked-list">${linked.map(link=>`<button type="button" class="mail-tracked-item" data-action="mail-open-thread" data-id="${escapeHTML(link.threadId)}"><span><strong>${text(link.company)}</strong><small>${text(link.title)}</small></span>${link.unread?'<span class="mail-new-label">Nova resposta</span>':icon('chevron',16)}</button>`).join('')}</div></section>`:''}
+      <section class="mail-layout"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${plural(state.mailThreads.length,'conversa','conversas')}</span>`}</div><div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':'Nenhuma conversa encontrada.'}</div>`}</div></div>${conversation}</section>`}
   `;
 }
 function tasksView(){
@@ -688,11 +934,11 @@ function tasksView(){
     ${tasks.length?groups.map(([title,items])=>`<section class="panel content-panel task-group">${cardHeading(title,note(`${items.length} ${items.length===1?'tarefa':'tarefas'}`))}<div class="task-list expanded">${items.length?items.map(t=>taskRow(t)).join(''):'<p class="task-group-empty">Nenhuma tarefa nesta seção.</p>'}</div></section>`).join(''):
       `<section class="panel content-panel">${empty('Tudo livre por aqui','Crie uma tarefa para começar a organizar seu dia.','add-task','Criar primeira tarefa')}</section>`}`;
 }
-function routineView(){const rs=state.hub.routines,done=rs.filter(r=>r.done).length;return `${pageHeading('Rotina','Marque suas atividades conforme o dia acontece.',button('Nova atividade','add-routine'))}<section class="routine-summary"><div><span>HOJE · ${fmtDate(localDay()).toUpperCase()}</span><strong>${rs.length?`${done} / ${rs.length}`:'—'}</strong><p>${rs.length?'atividades concluídas':'Sua rotina começa aqui'}</p></div><div class="routine-graphic"><progress class="progress-meter" value="${percent(done,rs.length)}" max="100" aria-label="Progresso da rotina de hoje"></progress><span>${percent(done,rs.length)}% do dia</span></div></section><section class="panel content-panel">${cardHeading('Atividades de hoje',note('Reinicia a cada dia'))}<div class="task-list expanded">${rs.length?rs.map(r=>routineRow(r)).join(''):empty('Ainda sem rotina','Adicione atividades com horários para acompanhar diariamente.','add-routine','Adicionar atividade')}</div></section>`;}
-function transactionRow(t){return `<div class="transaction-row"><span class="transaction-symbol ${t.type}">${icon(t.type==='income'?'arrow':'wallet',17)}</span><div class="transaction-name"><strong>${text(t.description)}</strong><small>${text(t.category)} · ${fmtDate(t.occurred_on)}</small></div><strong class="transaction-value ${t.type}">${t.type==='income'?'+':'−'} ${displayMoney(t.amount_cents)}</strong><button class="quiet-icon" aria-label="Excluir lançamento ${escapeHTML(t.description)}" data-action="delete-transaction" data-id="${t.id}">${icon('trash',16)}</button></div>`;}
+function routineView(){const rs=state.hub.routines,done=rs.filter(r=>r.done).length;return `${pageHeading('Rotina','Marque suas atividades conforme o dia acontece.',button('Nova atividade','add-routine'))}<section class="routine-summary"><div><span>Hoje, ${fmtDate(localDay())}</span><strong>${rs.length?`${done} / ${rs.length}`:'—'}</strong><p>${rs.length?'atividades concluídas':'Sua rotina começa aqui'}</p></div><div class="routine-graphic"><progress class="progress-meter" value="${percent(done,rs.length)}" max="100" aria-label="Progresso da rotina de hoje"></progress><span>${percent(done,rs.length)}% do dia</span></div></section><section class="panel content-panel">${cardHeading('Atividades de hoje',note('Reinicia a cada dia'))}<div class="task-list expanded">${rs.length?rs.map(r=>routineRow(r)).join(''):empty('Ainda sem rotina','Adicione atividades com horários para acompanhar diariamente.','add-routine','Adicionar atividade')}</div></section>`;}
+function transactionRow(t){return `<div class="transaction-row">${t.type==='income'?iconTile('income','green',{round:true}):categoryTile(t.category,{round:true})}<div class="transaction-name"><strong>${text(t.description)}</strong><small>${text(t.category)} · ${fmtDate(t.occurred_on)}</small></div><strong class="transaction-value ${t.type}">${t.type==='income'?'+':'−'} ${displayMoney(t.amount_cents)}</strong><button class="quiet-icon" aria-label="Excluir lançamento ${escapeHTML(t.description)}" data-action="delete-transaction" data-id="${t.id}">${icon('trash',16)}</button></div>`;}
 const bankCategories = ['Alimentação', 'Entretenimento', 'Assinaturas e serviços', 'Moradia',
   'Transporte', 'Saúde', 'Educação', 'Compras', 'Tributos e taxas', 'Outras', 'Transferências'];
-const financeMonth = () => state.banking?.insights?.month || localDay().slice(0, 7);
+const financeMonth = () => state.financeMonth || localDay().slice(0, 7);
 const monthLabel = month => new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })
   .format(new Date(`${month}-01T12:00:00`));
 const bankCategoryOptions = selected => bankCategories.map(category =>
@@ -711,7 +957,7 @@ function bankTransactionRow(t){
   const direction=expense?'expense':'income';
   const category=t.category_label||t.category_override||t.category||'Outras';
   return `<div class="transaction-row bank-transaction">
-    <span class="transaction-symbol ${direction}">${icon(expense?'wallet':'arrow',17)}</span>
+    ${expense?categoryTile(category,{round:true}):iconTile('income','green',{round:true})}
     <div class="transaction-name">
       <strong title="${escapeHTML(t.description)}">${text(t.description)}</strong>
       <small>${text(t.institution)} · ${text(t.account_name)} · ${fmtDate(t.occurred_on)}</small>
@@ -746,85 +992,191 @@ function bankResultsMarkup(transactions){
   return `<p class="bank-inline-empty bank-no-results">${state.bankSearch.trim()||state.bankDirection!=='all'?
     'Nenhuma movimentação corresponde à pesquisa ou ao filtro.':'Sincronize suas conexões para consultar as transações disponíveis.'}</p>`;
 }
+// Extrato: mês navegado e até 10 linhas por padrão; a busca e "Ver extrato completo" abrem os 180 dias.
+function statementRows(){
+  const month=financeMovementMonth();
+  const searching=Boolean(state.bankSearch.trim());
+  const all=filteredBankTransactions();
+  const scope=state.bankShowAll||searching?all:all.filter(t=>t.occurred_on?.slice(0,7)===month);
+  return {scope,rows:state.bankShowAll||searching?scope.slice(0,200):scope.slice(0,10)};
+}
 function updateBankResults(){
   const list=main.querySelector('#bank-results');
   if(!list)return;
-  const filtered=filteredBankTransactions();
-  list.innerHTML=bankResultsMarkup(filtered);
+  const {scope,rows}=statementRows();
+  list.innerHTML=bankResultsMarkup(rows);
   const status=main.querySelector('#bank-result-count');
-  if(status)status.textContent=`${filtered.length} de ${(state.banking?.transactions||[]).length} movimentações`;
+  if(status)status.textContent=`${rows.length} de ${scope.length} ${scope.length===1?'movimentação':'movimentações'}`;
 }
 
+function financeCatalog(type){
+  const catalog=(state.financeOverview||state.financeCurrent)?.catalog;
+  const list=type==='income'?catalog?.income:catalog?.expense;
+  if(list?.length)return list;
+  return type==='income'
+    ? ['Salário','Freelance','Reembolsos','Investimentos','Outras entradas'].map(name=>({name,icon:'',tone:''}))
+    : bankCategories.filter(name=>name!=='Transferências').map(name=>({name,icon:'',tone:''}));
+}
+const categoryOptions = (type, selected) => financeCatalog(type).map(entry =>
+  `<option value="${escapeHTML(entry.name)}" ${entry.name===selected?'selected':''}>${escapeHTML(entry.name)}</option>`).join('');
+function financeMovementMonth(){return state.financeMonth||localDay().slice(0,7);}
+const shiftMonth = (month, offset) => { const [y,m]=month.split('-').map(Number); const d=new Date(Date.UTC(y,m-1+offset,1)); return d.toISOString().slice(0,7); };
+// Troca o mês exibido em Finanças sem recarregar o restante do app.
+async function showFinanceMonth(month){
+  const current=localDay().slice(0,7);
+  state.financeMonth=month;
+  state.financeCategory='';
+  if(!month||month===current){state.financeOverview=state.financeCurrent;render();return;}
+  state.financeLoading=true;
+  try{state.financeOverview=await api(`/api/finance/overview?month=${month}`);state.financeError='';}
+  catch(error){state.financeError=error.message;toast(error.message,'error');}
+  finally{state.financeLoading=false;render();main.querySelector('[data-action="finance-month"][data-value="prev"]')?.focus({preventScroll:true});}
+}
+// Lançamentos do mês já unificados pelo backend (manual + banco), sem limite artificial.
+function financeMovements(){
+  const list=(state.financeOverview?.transactions||[]).map(t=>({
+    kind:t.source==='bank'?'bank':'manual',id:t.id,description:t.description,date:t.date,amount:t.amountCents,
+    type:t.kind==='income'?'income':'expense',refund:t.kind==='refund',category:t.category,icon:t.icon,tone:t.tone,
+    original:t.source==='manual'?t.categoryOriginal:'',currency:t.currency,overridden:t.overridden,
+    account:t.source==='bank'?[t.institution,t.accountName].filter(Boolean).join(' · '):''}));
+  const filter=state.financeCategory;
+  return list.filter(m=>!filter||m.category===filter);
+}
+// Mapa dos subtipos de conta do Open Finance para português.
+const ACCOUNT_SUBTYPES={CHECKING_ACCOUNT:'Conta corrente',SAVINGS_ACCOUNT:'Poupança',CREDIT_CARD:'Cartão de crédito',
+  PAYMENT_ACCOUNT:'Conta de pagamento',INVESTMENT:'Investimentos',LOAN:'Empréstimo',SALARY_ACCOUNT:'Conta salário'};
+const accountSubtype = value => ACCOUNT_SUBTYPES[String(value||'').toUpperCase()] || (value?'Conta':'Saldo informado pelo banco');
+function financeMovementRow(m){
+  const tile=m.type==='income'?finTile({name:m.category,icon:m.icon||'income-other',tone:m.tone||'green'},{round:true})
+    :finTile({name:m.category,icon:m.icon,tone:m.tone},{round:true});
+  const value=m.kind==='bank'?displayBankMoney(m.amount,m.currency):displayMoney(m.amount);
+  const sign=m.type==='income'||m.refund?'+':'−';
+  const actions=m.kind==='manual'
+    ?`<button type="button" class="quiet-icon" data-action="edit-transaction" data-id="${m.id}" aria-label="Editar ${escapeHTML(m.description)}" title="Editar">${icon('note',16)}</button><button type="button" class="quiet-icon" data-action="delete-transaction" data-id="${m.id}" aria-label="Excluir lançamento ${escapeHTML(m.description)}" title="Excluir">${icon('trash',16)}</button>`
+    :`<button type="button" class="quiet-icon" data-action="edit-bank-category" data-id="${escapeHTML(m.id)}" aria-label="Alterar categoria de ${escapeHTML(m.description)}" title="Corrigir categoria">${icon('settings',16)}</button>`;
+  return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):' · Manual'}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
+}
 function financeView(){
-  const {finance:f,transactions:tx}=state.hub;
+  const ov=state.financeOverview;
   const bank=state.banking||{configured:false,items:[],accounts:[],transactions:[],balanceCents:null};
   const configured=bank.configured;
   const connected=(bank.items||[]).length;
   const accounts=bank.accounts||[];
   const bankTransactions=bank.transactions||[];
   const filteredMovements=filteredBankTransactions();
-  const insights=bank.insights||{month:localDay().slice(0,7),incomeCents:0,expenseCents:0,netCents:0,
-    estimatedDueCents:0,importedThisMonth:0,categories:[],recurring:[]};
-  const syncTimes=(bank.items||[]).map(item=>Date.parse(item.last_synced_at)).filter(Number.isFinite);
-  const hasBankWarning=state.bankLoadError||state.bankSyncError||(bank.items||[]).some(item=>item.last_error||!item.last_synced_at);
-  const syncMessage=state.bankLoadError?'Falha ao consultar os bancos. Os valores exibidos podem estar desatualizados.':
-    state.bankSyncError?`Não foi possível atualizar os bancos. ${state.bankSyncError} Os valores exibidos podem estar desatualizados.`:
-    hasBankWarning?'Algumas conexões precisam de atenção. Confira os detalhes abaixo.':
-    syncTimes.length?`Última importação pelo Kito em ${fmtTime(new Date(Math.min(...syncTimes)).toISOString())}. A data de atualização na instituição aparece em cada conexão.`:
-    'Aguardando a primeira sincronização das contas.';
-  const bills=bank.bills||{bills:[],owedCents:0,paidCents:0};
-  const month=insights.month;
-  const actions=`<div class="bank-hero-actions">${button(configured?'Credenciais Pluggy':'Configurar Pluggy','add-bank-credentials','settings','button outline')}${button('Adicionar conexão','add-bank-item','plus','button outline')}${configured&&connected?button('Sincronizar','sync-bank','refresh','button primary'):''}</div>`;
-  const bankCards=[
-    ['Entrou no mês',insights.incomeCents,'Créditos nas contas conectadas','income'],
-    ['Saiu no mês',insights.expenseCents,'Débitos e compras no cartão','expense'],
-    ['Resultado do mês',insights.netCents,'Entradas menos saídas','net'],
-    ['Falta pagar',bills.owedCents,'Contas cadastradas ainda em aberto','owed']
-  ];
-  const bankSummary=`<section class="bank-monthly-summary" aria-label="Movimentação mensal das contas">
-    <div class="bank-block-heading"><h2>Este mês</h2><span>${monthLabel(month)} · ${insights.importedThisMonth} movimentações consideradas</span></div>
-    <div class="bank-monthly-grid">${bankCards.map(([title,value,detail,tone])=>`
-      <article class="bank-monthly-stat ${tone}"><span>${title}</span><strong>${displayMoney(value)}</strong><small>${detail}</small></article>`).join('')}</div>
-    <p class="bank-disclaimer">Valores importados dos bancos em reais. Transferências identificadas e pagamentos de fatura são desconsiderados no total. A atualização depende das instituições conectadas.</p>
+  const currentMonth=localDay().slice(0,7);
+  const month=state.financeMonth||currentMonth;
+  const heading=pageHeading('Finanças','Quanto entrou, quanto saiu e para onde foi o seu dinheiro.',`<div class="page-actions">${balanceButton()}${button('Novo lançamento','add-finance')}</div>`);
+  const toolbar=`<div class="finance-toolbar">
+    <div class="month-stepper" role="group" aria-label="Mês exibido">
+      <button type="button" class="icon-button" data-action="finance-month" data-value="prev" aria-label="Mês anterior">${icon('chevron',16)}</button>
+      <strong class="month-stepper-label" aria-live="polite">${escapeHTML(monthLabel(month))}</strong>
+      <button type="button" class="icon-button" data-action="finance-month" data-value="next" aria-label="Próximo mês" ${month>=currentMonth?'disabled':''}>${icon('chevron',16)}</button>
+      ${month!==currentMonth?`<button type="button" class="button subtle" data-action="finance-month" data-value="current">Mês atual</button>`:''}
+    </div>
+    ${segmented([['month','Mês'],['six','6 meses']],state.financeRange,'finance-range','Período do resumo')}
+  </div>`;
+  if(!ov){
+    return `${heading}${toolbar}<section class="panel">${state.financeError?empty('Resumo indisponível',escapeHTML(state.financeError)):empty('Calculando suas finanças','Aguarde enquanto o Kito junta seus lançamentos e bancos.')}</section>`;
+  }
+  const t=ov.totals, cmp=ov.comparison||{};
+  const sources=ov.sources||{};
+  const bankSource=sources.bank||{};
+  const alerts=[];
+  if(state.bankLoadError||state.bankSyncError)alerts.push(`<div class="finance-alert" role="status">${iconTile('refresh','orange',{size:'sm',round:true})}<span>${escapeHTML(state.bankSyncError?`Não foi possível atualizar os bancos. ${state.bankSyncError}`:'Falha ao consultar os bancos. Os números podem estar desatualizados.')}</span></div>`);
+  else if(bankSource.connected&&bankSource.stale)alerts.push(`<div class="finance-alert" role="status">${iconTile('clock','orange',{size:'sm',round:true})}<span>${({error:'Uma conexão bancária precisa de atenção.',never_synced:'Há conexões ainda não sincronizadas.',outdated:'Os dados dos bancos têm mais de 24 horas.'})[bankSource.staleReason]||'Os dados dos bancos podem estar desatualizados.'} Os totais podem mudar após sincronizar.</span>${configured?`<button type="button" class="button subtle" data-action="sync-bank">Sincronizar</button>`:''}</div>`);
+  if(sources.possibleDuplicates)alerts.push(`<div class="finance-alert" role="status">${iconTile('transfer','gray',{size:'sm',round:true})}<span>${sources.possibleDuplicates} ${sources.possibleDuplicates===1?'lançamento manual parece repetir':'lançamentos manuais parecem repetir'} uma despesa do banco. Exclua o manual se for o mesmo gasto.</span></div>`);
+  const incomeTrend=monthTrend(cmp.incomeChangePercent,cmp.incomeChangeCents,{goodWhenUp:true,hasData:cmp.hasData});
+  const expenseTrend=monthTrend(cmp.expenseChangePercent,cmp.expenseChangeCents,{goodWhenUp:false,hasData:cmp.hasData});
+  const netTrend=monthTrend(cmp.netChangePercent,cmp.netChangeCents,{goodWhenUp:true,hasData:cmp.hasData});
+  const flow=Math.max(1,t.incomeCents+t.expenseCents);
+  const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long'}).format(new Date(`${month}-01T12:00:00`));
+  const savings=t.savingsRate==null?'':t.savingsRate>=0?`Você guardou ${t.savingsRate.toLocaleString('pt-BR',{maximumFractionDigits:1})}% do que entrou.`:'Você gastou mais do que entrou.';
+  const upcoming=ov.upcoming||{totalCents:0,billsOwedCents:0,recurringDueCents:0};
+  const summary=`<section class="finance-summary panel" aria-label="Resumo de ${escapeHTML(monthName)}">
+    <div class="finance-result">
+      <span class="finance-result-label">Resultado de ${escapeHTML(monthName)}</span>
+      <strong class="finance-result-value ${t.netCents<0?'is-negative':''}">${displayMoney(t.netCents)}</strong>
+      <div class="finance-result-meta">${trendChip(netTrend)}${savings?`<span>${escapeHTML(savings)}</span>`:''}</div>
+      <div class="flow-bar" role="img" aria-label="Entradas ${percent(t.incomeCents,flow)}% e saídas ${percent(t.expenseCents,flow)}% do movimento do mês"><span class="flow-income" data-flow="${percent(t.incomeCents,flow)}"></span><span class="flow-expense" data-flow="${percent(t.expenseCents,flow)}"></span></div>
+    </div>
+    <div class="finance-flow-list">
+      <div class="finance-flow-row">${iconTile('income','green',{round:true})}<div class="row-body"><span>Entrou</span><strong class="income-value">${displayMoney(t.incomeCents)}</strong></div>${trendChip(incomeTrend)}</div>
+      <div class="finance-flow-row">${iconTile('expense','orange',{round:true})}<div class="row-body"><span>Saiu</span><strong>${displayMoney(t.expenseCents)}</strong></div>${trendChip(expenseTrend)}</div>
+      <div class="finance-flow-row">${iconTile('receipt','red',{round:true})}<div class="row-body"><span>Ainda a pagar</span><strong>${displayMoney(upcoming.totalCents)}</strong></div><small>${upcoming.recurringDueCents?`inclui ${displayMoney(upcoming.recurringDueCents)} previstos`:'contas cadastradas'}</small></div>
+    </div>
   </section>`;
+  const averages=ov.averages||{};
+  const avg=averages.last6||averages.last3;
+  const trendPanel=state.financeRange==='six'
+    ?`<section class="panel finance-chart-panel">${cardHeading('Últimos 6 meses',`<span class="chart-legend"><span class="legend-dot tone-green"></span>Entrou<span class="legend-dot tone-orange"></span>Saiu</span>`)}
+      ${(ov.history||[]).some(m=>m.hasData)?pairChart(ov.history):'<p class="finance-empty-line">Ainda não há meses com movimentação para comparar.</p>'}
+      ${avg?`<div class="finance-averages"><div><span>Média mensal de entradas</span><strong>${displayMoney(avg.incomeCents)}</strong></div><div><span>Média mensal de gastos</span><strong>${displayMoney(avg.expenseCents)}</strong></div><div><span>Sobra média</span><strong>${displayMoney(avg.netCents)}</strong></div><small>Médias calculadas com ${avg.months===1?'o mês anterior':`os ${avg.months} meses anteriores`}</small></div>`:''}
+    </section>`
+    :`<section class="panel finance-chart-panel">${cardHeading('Ritmo do mês',`<span class="chart-legend"><span class="legend-dot tone-orange"></span>Gastos do dia<span class="legend-line"></span>Saldo acumulado</span>`)}
+      ${t.movements?dailyChart(ov.daily):'<p class="finance-empty-line">Nenhuma movimentação neste mês. Registre um lançamento ou sincronize seus bancos.</p>'}
+    </section>`;
+  const categories=ov.categories||[];
+  const where=`<section class="panel finance-where">
+    ${cardHeading('Para onde foi o dinheiro',state.financeCategory?`<button type="button" class="button subtle" data-action="finance-category" data-value="">Mostrar todas</button>`:'')}
+    ${categories.length?`<div class="finance-where-body">${donutChart(categories.map(c=>({label:c.name,value:c.amountCents,tone:TONES.has(c.tone)?c.tone:categoryVisual(c.name).tone})),{size:148,stroke:20,format:v=>displayMoney(v),label:'Gastos por categoria',center:hideBalances?'':compactMoney(t.expenseCents)})}
+      <div class="finance-category-list list-plain">${categories.map(c=>`<button type="button" class="finance-category-row ${state.financeCategory===c.name?'is-selected':''}" data-action="finance-category" data-value="${escapeHTML(c.name)}" aria-pressed="${state.financeCategory===c.name}">
+        ${finTile(c,{round:true})}
+        <span class="finance-category-info"><span class="finance-category-top"><strong>${escapeHTML(c.name)}</strong><span class="finance-category-value">${displayMoney(c.amountCents)}</span></span>
+        ${meter(c.percent,100,{tone:TONES.has(c.tone)?c.tone:categoryVisual(c.name).tone,label:`${c.name}: ${c.percent}% dos gastos`,compact:true})}
+        <small>${c.percent.toLocaleString('pt-BR',{maximumFractionDigits:1})}% dos gastos · ${c.count} ${c.count===1?'lançamento':'lançamentos'}${c.budgetCents?` · orçamento ${displayMoney(c.budgetCents)}`:''}</small></span>
+      </button>`).join('')}</div></div>`:empty('Nenhum gasto neste mês','Quando houver despesas, você verá aqui para onde o dinheiro foi, por categoria.','add-finance','Registrar gasto')}
+  </section>`;
+  const incomeSources=ov.incomeSources||[];
+  const from=`<section class="panel finance-from">${cardHeading('De onde veio')}
+    ${incomeSources.length?`<div class="list-plain">${incomeSources.map(s=>`<div class="list-row">${finTile(s,{round:true})}<div class="row-body"><strong>${escapeHTML(s.name)}</strong><small>${s.percent.toLocaleString('pt-BR',{maximumFractionDigits:1})}% das entradas · ${s.count} ${s.count===1?'recebimento':'recebimentos'}</small></div><span class="row-value income-value">${displayMoney(s.amountCents)}</span></div>`).join('')}</div>`:'<p class="finance-empty-line">Nenhuma entrada registrada neste mês.</p>'}
+  </section>`;
+  const top=ov.topDestinations||[];
+  const biggest=`<section class="panel finance-top">${cardHeading('Maiores gastos')}
+    ${top.length?`<ol class="list-plain finance-rank">${top.map((d,i)=>`<li class="list-row"><span class="rank-number">${i+1}</span>${finTile({name:d.category,icon:d.icon,tone:d.tone},{size:'sm',round:true})}<div class="row-body"><strong>${escapeHTML(d.name)}</strong><small>${escapeHTML(d.category)} · ${d.count} ${d.count===1?'vez':'vezes'} · ${d.source==='bank'?'Banco':'Manual'}</small></div><span class="row-value">${displayMoney(d.amountCents)}</span></li>`).join('')}</ol>`:'<p class="finance-empty-line">Os maiores gastos do mês aparecem aqui.</p>'}
+  </section>`;
+  const budgets=ov.budgets||[];
+  const budgetTone={ok:'green',warning:'orange',over:'red'};
+  const budgetsMarkup=`<section class="panel finance-budgets">
+    ${cardHeading('Orçamentos',button(budgets.length?'Novo orçamento':'Definir orçamento','add-budget','target','button outline'))}
+    ${budgets.length?`<div class="list-plain">${budgets.map(b=>`<div class="list-row budget-row">${finTile(b,{round:true})}<div class="row-body"><span class="budget-top"><strong>${escapeHTML(b.name)}</strong><span>${displayMoney(b.spentCents)} <small>de ${displayMoney(b.limitCents)}</small></span></span>${meter(Math.min(b.spentCents,b.limitCents),b.limitCents,{tone:budgetTone[b.status]||'green',label:`${b.name}: ${b.percent}% do orçamento`,compact:true})}<small class="budget-status budget-${escapeHTML(b.status)}">${b.status==='over'?`Passou ${displayMoney(-b.remainingCents)} do limite`:b.status==='warning'?`Restam ${displayMoney(b.remainingCents)} · atenção`:`Restam ${displayMoney(b.remainingCents)}`}</small></div><span class="row-actions"><button type="button" class="quiet-icon" data-action="edit-budget" data-category="${escapeHTML(b.name)}" data-limit="${b.limitCents}" aria-label="Editar orçamento de ${escapeHTML(b.name)}" title="Editar">${icon('note',16)}</button><button type="button" class="quiet-icon" data-action="remove-budget" data-category="${escapeHTML(b.name)}" aria-label="Remover orçamento de ${escapeHTML(b.name)}" title="Remover">${icon('trash',16)}</button></span></div>`).join('')}</div>`
+      :'<p class="finance-empty-line">Defina um limite mensal por categoria e acompanhe quanto ainda pode gastar.</p>'}
+  </section>`;
+  const bills=ov.bills||{bills:[],owedCents:0,paidCents:0};
   const billsMarkup=`<section class="panel bank-due-panel">
-    <div class="bank-block-heading"><div><h2>Contas a pagar</h2><p>O total em aberto considera somente as contas que você cadastrar aqui.</p></div>
-      ${button('Adicionar conta','add-finance-bill','plus','button outline')}</div>
+    ${cardHeading('Contas a pagar',button('Adicionar conta','add-finance-bill','plus','button outline'))}
     ${bills.bills.length?`<div class="bank-due-list">${bills.bills.map(b=>`
       <div class="bank-due-row ${b.paid?'is-paid':''}">
         <label class="bank-due-check"><input class="custom-check" type="checkbox" data-action="toggle-finance-bill"
           data-id="${b.id}" ${b.paid?'checked':''} aria-label="Marcar ${escapeHTML(b.description)} como ${b.paid?'não paga':'paga'}"></label>
+        ${categoryTile(b.category,{size:'sm',round:true})}
         <div class="bank-due-description"><strong>${text(b.description)}</strong><small>${text(b.category)} · Vence ${fmtDate(b.due_on)}${b.repeat_monthly?' · Mensal':''}${b.paid?' · Paga':''}</small></div>
         <strong class="bank-due-amount">${displayMoney(b.amount_cents)}</strong>
         <button class="quiet-icon" data-action="delete-finance-bill" data-id="${b.id}" aria-label="Excluir conta ${escapeHTML(b.description)}" title="Excluir conta">${icon('trash',15)}</button>
-      </div>`).join('')}</div>`:`<p class="bank-inline-empty">Nenhuma conta cadastrada para ${monthLabel(month)}. Adicione as contas do mês para acompanhar o que falta pagar.</p>`}
+      </div>`).join('')}</div><p class="bank-due-total"><span>Em aberto</span><strong>${displayMoney(bills.owedCents)}</strong><span>Pagas</span><strong>${displayMoney(bills.paidCents)}</strong></p>`:`<p class="finance-empty-line">Nenhuma conta para ${escapeHTML(monthLabel(month))}. Cadastre aluguel, internet e outras contas para saber o que ainda falta pagar.</p>`}
   </section>`;
-  const categories=insights.categories||[];
-  const maxSpent=categories[0]?.amountCents||0;
-  const categoryMarkup=`<section class="panel bank-insights-panel">
-    <div class="bank-block-heading"><div><h2>Para onde foi o dinheiro</h2><p>Despesas agrupadas pelas movimentações importadas em ${monthLabel(month)}.</p></div></div>
-    ${categories.length?`<div class="bank-category-list">${categories.map(c=>`
-      <div class="bank-category-row"><div class="bank-category-info"><span>${text(c.name)}</span><strong>${displayMoney(c.amountCents)}</strong></div>
-      <progress class="bank-category-meter" value="${Math.max(0,Math.min(100,Math.round(c.amountCents/maxSpent*100)))}" max="100" aria-label="Participação de ${escapeHTML(c.name)} nas despesas"></progress></div>`).join('')}</div>`:
-      `<p class="bank-inline-empty">Ainda não há despesas identificadas neste mês.</p>`}
-  </section>`;
-  const recurring=insights.recurring||[];
+  const recurring=ov.recurring?.items||[];
   const recurringMarkup=`<section class="panel bank-insights-panel bank-recurring-panel">
-    <div class="bank-block-heading"><div><h2>Assinaturas e recorrências</h2>
-      <p>Estimativas a partir de cobranças repetidas no histórico bancário.</p></div>
-      <span class="bank-recurring-total">${displayMoney(insights.estimatedDueCents)} <small>previstos neste mês</small></span></div>
-    ${recurring.length?`<div class="bank-recurring-list">${recurring.map(r=>`
-      <div class="bank-recurring-row"><span class="bank-recurring-icon">${icon('refresh',17)}</span>
-        <div><strong>${text(r.merchant)}</strong><small>${text(r.category)} · ${text(r.accountName)} · ${r.occurrences} ocorrências</small>
-        <span class="bank-recurring-date">${r.paidThisMonth?'Cobrança registrada neste mês':`Próxima cobrança estimada ${fmtDate(r.nextDue)}`}</span></div>
-        <strong>${displayMoney(r.estimatedCents)}<small>estimado</small></strong>
+    ${cardHeading('Assinaturas e recorrências',recurring.length?`<span class="bank-recurring-total">${displayMoney(ov.recurring?.monthlyCents||0)}<small>/mês</small><small class="recurring-due">${displayMoney(ov.recurring?.estimatedDueCents||0)} a cobrar</small></span>`:'')}
+    ${recurring.length?`<div class="list-plain">${recurring.map(r=>`
+      <div class="list-row">${categoryTile(r.category,{round:true})}
+        <div class="row-body"><strong>${text(r.merchant)}</strong><small>${text(r.category)} · ${text(r.accountName)} · ${r.paidThisMonth?'cobrada neste mês':`próxima em ${fmtDate(r.nextDue)}`}</small></div>
+        <span class="row-value">${displayMoney(r.estimatedCents)}</span>
       </div>`).join('')}</div>`:
-      `<p class="bank-inline-empty">Ainda não há repetições suficientes para identificar cobranças mensais. A análise usa até 180 dias de histórico.</p>`}
-    <p class="bank-disclaimer">Previsões automáticas podem variar e não representam dívidas confirmadas. Cadastre seus vencimentos em “Contas a pagar”.</p>
+      `<p class="finance-empty-line">Cobranças repetidas no histórico dos bancos aparecem aqui, como streaming e softwares.</p>`}
   </section>`;
+  const movements=financeMovements();
+  const MOVEMENT_LIMIT=12;
+  const visibleMovements=state.financeShowAll?movements:movements.slice(0,MOVEMENT_LIMIT);
+  const movementsMarkup=`<section class="panel finance-movements">
+    ${cardHeading(state.financeCategory?`Lançamentos · ${escapeHTML(state.financeCategory)}`:'Lançamentos do mês',`<span class="tiny-note">${plural(movements.length,'lançamento','lançamentos')}</span>`)}
+    ${movements.length?`<div class="list-plain transaction-list">${visibleMovements.map(financeMovementRow).join('')}</div>${movements.length>MOVEMENT_LIMIT?`<button type="button" class="list-more" data-action="finance-show-all" aria-expanded="${state.financeShowAll}">${state.financeShowAll?'Mostrar menos':`Mostrar todos os ${movements.length} lançamentos`}</button>`:''}`:empty(state.financeCategory?'Nada nesta categoria':'Nenhum lançamento neste mês',state.financeCategory?'Escolha outra categoria ou mostre todas.':'Registre uma entrada ou despesa para acompanhar seu dinheiro.','add-finance','Novo lançamento')}
+  </section>`;
+  const syncTimes=(bank.items||[]).map(item=>Date.parse(item.last_synced_at)).filter(Number.isFinite);
+  const bankActions=`<div class="bank-hero-actions">${button(configured?'Credenciais Pluggy':'Configurar Pluggy','add-bank-credentials','settings','button outline')}${button('Adicionar conexão','add-bank-item','plus','button outline')}${configured&&connected?button('Sincronizar','sync-bank','refresh','button primary'):''}</div>`;
   const connections=bankFold('connections','Conexões bancárias',`${connected} ${connected===1?'instituição':'instituições'}`,
     `<div class="bank-items">${bank.items.map(item=>`<article class="bank-item">
-      <div class="bank-item-symbol">${icon('wallet',20)}</div>
+      ${iconTile('bank','blue',{round:true})}
       <div class="bank-item-details"><strong>${text(item.institution||'Aguardando primeira sincronização')}</strong>
         <span class="bank-item-id" title="${escapeHTML(item.id)}">ID ${escapeHTML(item.id.slice(0,8))}… · ${item.last_synced_at?`Consulta do Kito: ${fmtTime(item.last_synced_at)}`:'Ainda não consultado'}</span>
         <small class="bank-item-id">${item.source_updated_at?`Fonte atualizada em ${fmtTime(item.source_updated_at)}`:'Atualização da fonte não informada'} · ${item.latest_transaction_on?`Movimentação mais recente: ${fmtDate(item.latest_transaction_on)}`:'Sem movimentações importadas'}</small>
@@ -833,7 +1185,9 @@ function financeView(){
       <button type="button" class="button outline bank-refresh-item" data-action="refresh-bank-item" data-id="${escapeHTML(item.id)}" title="Consultar os dados mais recentes disponíveis">Consultar atualização</button>
       <button type="button" class="quiet-icon" data-action="remove-bank-item" data-id="${escapeHTML(item.id)}" aria-label="Remover conexão ${escapeHTML(item.institution||item.id)}" title="Remover do aplicativo">${icon('trash',16)}</button>
     </article>`).join('')}</div>`);
-  const movements=bankFold('movements','Movimentações dos bancos',`Até 200 lançamentos · últimos 180 dias`,
+  const STATEMENT_LIMIT=10;
+  const {scope:monthStatement,rows:statementList}=statementRows();
+  const bankMovements=bankFold('movements','Extrato dos bancos',state.bankShowAll?'Últimos 180 dias, como o banco informa':`${escapeHTML(monthLabel(month))}, como o banco informa · inclui transferências que não entram nos totais`,
     `<div class="bank-search-tools">
       <label class="searchbox bank-searchbox">${icon('search',18)}<input type="search" id="bank-search"
         placeholder="Buscar descrição, banco, categoria, valor..." aria-label="Pesquisar extratos"
@@ -842,44 +1196,38 @@ function financeView(){
         ${[['all','Todas'],['income','Entradas'],['expense','Saídas']].map(([key,label])=>
           `<button type="button" class="bank-direction-filter ${state.bankDirection===key?'selected':''}"
             data-action="bank-direction" data-direction="${key}" aria-pressed="${state.bankDirection===key}">${label}</button>`).join('')}
-        </div><span id="bank-result-count" role="status" aria-live="polite">${filteredMovements.length} de ${bankTransactions.length} movimentações</span></div>
+        </div><span id="bank-result-count" role="status" aria-live="polite">${statementList.length} de ${monthStatement.length} ${monthStatement.length===1?'movimentação':'movimentações'}</span></div>
     </div>
-    <div id="bank-results" class="transaction-list">${bankResultsMarkup(filteredMovements)}</div>`);
-  return `${pageHeading('Finanças','Fluxo mensal, vencimentos e contas conectadas.',`<div class="page-actions">${balanceButton()}${button('Novo lançamento','add-finance')}</div>`)}
-    <section class="panel bank-hero" aria-label="Conexão Open Finance">
-      <div class="bank-hero-copy"><span class="bank-eyebrow">${icon('shield',15)} OPEN FINANCE · PLUGGY</span>
-        <h2>${configured?(connected?'Seus bancos, reunidos.':'Pluggy configurado. Adicione suas conexões.'):'Conecte suas contas pelo Pluggy'}</h2>
-        <p>${configured?(connected?`${connected} ${connected===1?'conexão cadastrada':'conexões cadastradas'} no Kito. Atualize para importar os dados disponíveis.`:'Copie os itemIds das conexões da sua aplicação Pluggy.'):'Use o Client ID e o Client Secret da sua aplicação Pluggy para consultar suas contas no Kito.'}</p>
-        ${connected?`<p class="bank-sync-message ${hasBankWarning?'has-warning':''}" role="status">${escapeHTML(syncMessage)}</p>`:''}
-        ${actions}
-      </div>
-      <div class="bank-balance"><span>SALDO BANCÁRIO CONSOLIDADO</span><strong>${bank.balanceCents===null?'—':displayBankMoney(bank.balanceCents)}</strong><small>${bank.balanceCents===null?'Disponível após sincronizar todas as contas bancárias em reais':'Contas bancárias em BRL · não inclui cartão de crédito'}</small></div>
-    </section>
-    ${!connected?`<section class="panel bank-onboarding">${cardHeading('Como importar seus bancos')}
-      <p>Na aplicação do <strong>Dashboard Pluggy</strong>, abra a aba <strong>Demo</strong>, conecte o serviço <strong>MeuPluggy</strong> com sua conta e copie os <strong>itemIds</strong> em “Itens Conectados”. Adicione cada itemId aqui.</p>
+    <div id="bank-results" class="transaction-list">${bankResultsMarkup(statementList)}</div>
+    ${!state.bankShowAll&&(monthStatement.length>STATEMENT_LIMIT||bankTransactions.length>monthStatement.length)?`<button type="button" class="list-more" data-action="bank-show-all">Ver extrato completo</button>`:state.bankShowAll?`<button type="button" class="list-more" data-action="bank-show-all">Mostrar só ${escapeHTML(monthLabel(month))}</button>`:''}`);
+  const banksSection=`<section class="finance-banks" aria-label="Bancos conectados">
+    <div class="finance-section-heading"><div><h2>Bancos</h2><p>${configured?(connected?`${connected} ${connected===1?'conexão':'conexões'} pelo Open Finance (Pluggy).${syncTimes.length?` Última importação em ${fmtTime(new Date(Math.min(...syncTimes)).toISOString())}.`:''}`:'Pluggy configurado. Adicione os itemIds das suas conexões.'):'Conecte suas contas pelo Pluggy para importar o extrato automaticamente.'}</p></div>
+      <div class="bank-balance"><span>Saldo em conta</span><strong>${bank.balanceCents===null||bank.balanceCents===undefined?'—':displayBankMoney(bank.balanceCents)}</strong><small>${bank.balanceCents==null?'Após sincronizar todas as contas em reais':'Contas em BRL, sem cartão de crédito'}</small></div></div>
+    ${bankActions}
+    ${!connected?`<div class="panel bank-onboarding"><p>No <strong>Dashboard Pluggy</strong>, abra a aba <strong>Demo</strong>, conecte o <strong>MeuPluggy</strong> com sua conta e copie os <strong>itemIds</strong> em “Itens Conectados”. Adicione cada itemId aqui.</p>
       <a href="https://dashboard.pluggy.ai" target="_blank" rel="noopener noreferrer" class="bank-guide-link">Abrir Dashboard Pluggy ${icon('external',15)}</a>
-      ${!window.wndBank?'<p class="help-text">Na versão web, configure PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no ambiente do servidor e reinicie-o.</p>':''}
-    </section>`:''}
-    ${bankSummary}
-    ${billsMarkup}
-    <div class="bank-insights-grid">${categoryMarkup}${recurringMarkup}</div>
-    ${connected?`${connections}
-      <section class="bank-account-section" aria-label="Contas bancárias">
-        <div class="bank-section-heading"><h2>Contas conectadas</h2><span>${accounts.length} ${accounts.length===1?'conta':'contas'}</span></div>
-        ${accounts.length?`<div class="bank-account-grid">${accounts.map(a=>`<article class="panel bank-account">
-          <div class="bank-account-top"><span>${icon(a.type==='CREDIT'?'wallet':'shield',18)} ${text(a.type==='CREDIT'?'Crédito':a.type==='BANK'?'Conta bancária':a.type||'Conta')}</span><span>${text(a.currency)}</span></div>
-          <h3>${text(a.name)}</h3><strong>${displayBankMoney(a.balance_cents,a.currency)}</strong><small>${text(a.subtype||'Saldo informado pelo banco')}</small>
-        </article>`).join('')}</div>`:empty('Aguardando a primeira sincronização','Suas contas aparecerão aqui depois que os dados forem importados.')}
-      </section>${movements}`:''}
-    <div class="bank-section-heading bank-manual-heading"><div><h2>Registros manuais</h2><p>Seu controle mensal continua independente das contas conectadas.</p></div></div>
-    <div class="finance-stats"><article class="finance-stat"><span>RESULTADO DO MÊS</span><strong>${displayMoney(f.balance)}</strong><small>${monthLabel(f.month)}</small></article><article class="finance-stat"><span>ENTRADAS</span><strong>${displayMoney(f.income)}</strong><small>Recebimentos registrados</small></article><article class="finance-stat"><span>SAÍDAS</span><strong>${displayMoney(f.expense)}</strong><small>Despesas registradas</small></article></div>
-    <section class="panel content-panel">${cardHeading('Últimos lançamentos manuais',note('Até 300 registros mais recentes'))}
-      <div class="transaction-list">${tx.length?tx.map(transactionRow).join(''):empty('Nenhum lançamento manual','Registre uma entrada ou despesa para acompanhar seu dinheiro.','add-finance','Novo lançamento')}</div>
-    </section>`;
+      ${!window.wndBank?'<p class="help-text">Na versão web, configure PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no ambiente do servidor e reinicie-o.</p>':''}</div>`:`${connections}
+      ${accounts.length?`<div class="bank-account-grid">${accounts.map(a=>`<article class="panel bank-account">
+        <div class="bank-account-top">${iconTile(a.type==='CREDIT'?'card':'bank',a.type==='CREDIT'?'indigo':'blue',{size:'sm'})}<span>${text(a.type==='CREDIT'?'Cartão de crédito':a.type==='BANK'?'Conta bancária':a.type||'Conta')}</span><span class="bank-account-currency">${text(a.currency)}</span></div>
+        <h3>${text(a.name)}</h3><strong>${displayBankMoney(a.balance_cents,a.currency)}</strong><small>${escapeHTML(accountSubtype(a.subtype))}</small>
+      </article>`).join('')}</div>`:''}
+      ${bankMovements}`}
+  </section>`;
+  return `${heading}${toolbar}${alerts.join('')}${summary}
+    <div class="finance-grid">
+      <div class="finance-col">${where}${budgetsMarkup}</div>
+      <div class="finance-col">${trendPanel}${from}${biggest}</div>
+    </div>
+    <div class="finance-grid">
+      <div class="finance-col">${billsMarkup}</div>
+      <div class="finance-col">${recurringMarkup}</div>
+    </div>
+    ${movementsMarkup}
+    ${banksSection}`;
 }
 const formatBytes = v=>`${(Number(v||0)/1024**3).toLocaleString('pt-BR',{maximumFractionDigits:1})} GB`;
 const uptime = s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${h}h ${m}min`;};
-function pcView(){const p=state.pc;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><span>COMPUTADOR ATUAL</span><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>USO DA CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>MEMÓRIA RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>TEMPO LIGADO</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
+function pcView(){const p=state.pc;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
 function shortcutsView(){const links=state.hub.shortcuts;return `${pageHeading('Atalhos','Seus links mais usados, reunidos num só lugar.',button('Adicionar atalho','add-shortcut'))}<div class="shortcut-grid">${links.length?links.map(s=>`<article class="shortcut-card"><div class="shortcut-symbol">${icon('link',24)}</div><div><h2>${text(s.label)}</h2><p>${text(new URL(s.url).hostname)}</p></div><div class="shortcut-actions"><a href="${escapeHTML(s.url)}" class="button outline" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',15)}</a><button class="quiet-icon" data-action="delete-shortcut" data-id="${s.id}" aria-label="Excluir atalho ${escapeHTML(s.label)}">${icon('trash',17)}</button></div></article>`).join(''):`<div class="panel">${empty('Nenhum atalho ainda','Adicione os sites e ferramentas que usa com frequência.','add-shortcut','Criar atalho')}</div>`}</div>`;}
 function layoutColumnMarkup(column,title,description){
   const keys=currentOverviewLayout()[column];
@@ -897,8 +1245,9 @@ function settingsView(){
   const prefs=state.hub.job_preferences;
   return `${pageHeading('Configurações','Ajuste o Kito ao seu jeito de trabalhar.')}
   <section class="panel settings-panel appearance-settings">${cardHeading('Aparência')}
-    <p class="panel-description">Escolha um tema para o Kito. A preferência fica salva neste computador.</p>
-    <div class="theme-options" role="group" aria-label="Tema do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong><small>${theme.detail}</small></button>`).join('')}</div>
+    <p class="panel-description">A escolha fica salva neste computador.</p>
+    <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong><small>${theme.detail}</small></button>`).join('')}</div>
+    <div class="accent-row"><span><strong>Cor de destaque</strong><small>Usada em botões, seleção e progresso.</small></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>
   </section>
   <section class="panel settings-panel">${cardHeading('Automação em segundo plano')}
     <p class="panel-description">Com o Kito aberto na bandeja, as candidaturas aprovadas por e-mail são enviadas e as respostas dos recrutadores são verificadas automaticamente.</p>
@@ -920,6 +1269,14 @@ function settingsView(){
         <label><input type="checkbox" name="exclude_senior" ${prefs.exclude_senior?'checked':''}><span>Ignorar cargos seniores e de liderança</span></label>
         <label><input type="checkbox" name="exclude_unpaid" ${prefs.exclude_unpaid?'checked':''}><span>Ignorar oportunidades sem remuneração</span></label>
       </div>
+      <fieldset class="job-sources-field"><legend>Onde buscar</legend><p>O Kito abre cada anúncio para confirmar que a vaga existe antes de salvar.</p>
+        <div class="job-source-options">${JOB_SOURCES.map(([id,label,detail])=>`<label class="job-source-option"><input type="checkbox" name="source_${id}" ${(Array.isArray(prefs.sources)?prefs.sources:JOB_SOURCES.map(s=>s[0])).includes(id)?'checked':''}><span><strong>${label}</strong><small>${detail}</small></span></label>`).join('')}</div>
+      </fieldset>
+      <div class="job-preferences-grid">
+        <label class="form-field"><span>Regiões aceitas em vagas remotas</span><input type="text" name="remote_eligibility" maxlength="750" value="${escapeHTML(prefs.remote_eligibility??DEFAULT_REMOTE_ELIGIBILITY)}"><small>Termos que o anúncio precisa citar para aceitar candidatos de onde você está.</small></label>
+        <label class="form-field"><span>Link do portfólio (opcional)</span><input type="url" name="portfolio_url" maxlength="300" value="${escapeHTML(prefs.portfolio_url||'')}" placeholder="https://"><small>Entra na apresentação gerada para cada vaga.</small></label>
+        <label class="form-field job-preferences-wide"><span>Resumo do seu perfil (opcional)</span><textarea name="profile_summary" rows="3" maxlength="1200" placeholder="Ex.: Sou designer com 3 anos de experiência em motion e edição de vídeo.">${escapeHTML(prefs.profile_summary||'')}</textarea><small>Usado no texto de apresentação. Revise antes de aprovar cada candidatura.</small></label>
+      </div>
       <div class="job-preferences-footer"><span>Os critérios são aplicados na próxima importação.</span><button type="submit" class="button primary">${icon('check',16)} Salvar preferências</button></div>
     </form>
   </section>
@@ -935,7 +1292,7 @@ function settingsView(){
 function spacesView(){
   const spaces=state.hub.spaces;
   return `${pageHeading('Espaços','Crie áreas de trabalho para organizar qualquer assunto.',button('Novo espaço','add-space'))}
-  <div class="spaces-grid">${spaces.map(s=>`<a class="space-card" href="#space-${s.id}" data-view="space-${s.id}"><div class="space-card-icon">${icon('overview',22)}</div><div><h2>${text(s.title)}</h2><p>${text(s.description||'Seu espaço personalizado')}</p></div><div class="space-card-bottom"><span>${s.items.length} ${s.items.length===1?'bloco':'blocos'}</span><span>${icon('arrow',18)}</span></div></a>`).join('')}
+  <div class="spaces-grid">${spaces.map(s=>`<a class="space-card" href="#space-${s.id}" data-view="space-${s.id}"><div class="space-card-icon">${icon('folder',22)}</div><div><h2>${text(s.title)}</h2><p>${text(s.description||'Seu espaço personalizado')}</p></div><div class="space-card-bottom"><span>${s.items.length} ${s.items.length===1?'bloco':'blocos'}</span><span>${icon('arrow',18)}</span></div></a>`).join('')}
   <button class="space-card space-card-create" data-action="add-space"><span class="space-card-icon">${icon('plus',22)}</span><strong>Criar outro espaço</strong><span>Notas, checklists e links para o que você precisar.</span></button></div>`;
 }
 function spaceView(s){
@@ -1008,7 +1365,7 @@ function confirmKito(message) {
 }
 const field = (label,name,placeholder='',type='text',required=false,attrs='')=>`<label class="form-field"><span>${label}</span><input name="${name}" type="${type}" placeholder="${placeholder}" ${required?'required':''} ${attrs}></label>`;
 const formActions = (label) => `<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Cancelar</button><button type="submit" class="button primary">${icon('check',16)}${label}</button></div>`;
-function addDialog(kind){
+function addDialog(kind, data=null){
   let title='',content='';
   if(kind==='job'){
     title='Adicionar vaga';
@@ -1023,7 +1380,28 @@ function addDialog(kind){
   }
   if(kind==='task'){title='Nova tarefa';content=`${field('O que precisa fazer?','title','Ex.: Finalizar apresentação', 'text',true,'maxlength="200"')}${field('Prazo (opcional)','due_date','','date')}<label class="form-field"><span>Prioridade</span><select name="priority"><option value="normal">Normal</option><option value="high">Alta</option><option value="low">Baixa</option></select></label><label class="form-field"><span>Notas (opcional)</span><textarea name="notes" rows="3" placeholder="Detalhes importantes"></textarea></label>`;}
   if(kind==='routine'){title='Nova atividade';content=`${field('Atividade','title','Ex.: Caminhada','text',true,'maxlength="200"')}${field('Horário (opcional)','time','','time')}`;}
-  if(kind==='finance'){title='Novo lançamento';content=`<label class="form-field"><span>Tipo</span><select name="type"><option value="expense">Despesa</option><option value="income">Entrada</option></select></label>${field('Descrição','description','Ex.: Projeto freelance','text',true,'maxlength="200"')}${field('Valor (R$)','amount','0,00','text',true,'inputmode="decimal"')}${field('Categoria','category','Ex.: Trabalho, alimentação','text',false,'maxlength="90"')}${field('Data','occurred_on','','date',true,`value="${localDay()}"`)}`;}
+  if(kind==='finance'||kind==='finance-edit'){
+    const t=kind==='finance-edit'?data:null;
+    if(kind==='finance-edit'&&!t)return;
+    const type=t?.type||'expense';
+    const selected=t?.category_standard||t?.category||(type==='income'?'Salário':'Alimentação');
+    title=t?'Editar lançamento':'Novo lançamento';
+    content=`<div class="segmented type-switch" role="radiogroup" aria-label="Tipo de lançamento">
+        <label><input type="radio" name="type" value="expense" ${type==='expense'?'checked':''}><span>${icon('expense',15)} Despesa</span></label>
+        <label><input type="radio" name="type" value="income" ${type==='income'?'checked':''}><span>${icon('income',15)} Entrada</span></label>
+      </div>
+      ${field('Descrição','description','Ex.: Mercado, projeto freelance','text',true,`maxlength="200" value="${escapeHTML(t?.description||'')}"`)}
+      <div class="dialog-field-pair">${field('Valor (R$)','amount','0,00','text',true,`inputmode="decimal" value="${t?(t.amount_cents/100).toFixed(2).replace('.',','):''}"`)}${field('Data','occurred_on','','date',true,`value="${escapeHTML(t?.occurred_on||localDay())}"`)}</div>
+      <label class="form-field"><span>Categoria</span><select name="category" id="finance-category-select">${categoryOptions(type,selected)}</select></label>
+      ${t&&t.category&&t.category_standard&&t.category!==t.category_standard?`<p class="bank-dialog-help">Categoria original: ${escapeHTML(t.category)}. Ao salvar, o lançamento passa a usar a categoria escolhida.</p>`:''}`;
+  }
+  if(kind==='budget'){
+    title=data?.category?'Editar orçamento':'Definir orçamento';
+    content=`<p class="bank-dialog-help">Escolha um limite mensal. O Kito mostra quanto ainda pode gastar e avisa quando chegar perto.</p>
+      <label class="form-field"><span>Categoria</span><select name="category" ${data?.category?'disabled':''}>${categoryOptions('expense',data?.category||'Alimentação')}</select></label>
+      ${data?.category?`<input type="hidden" name="category" value="${escapeHTML(data.category)}">`:''}
+      ${field('Limite por mês (R$)','amount','0,00','text',true,`inputmode="decimal" value="${data?.limitCents?(data.limitCents/100).toFixed(2).replace('.',','):''}"`)}`;
+  }
   if(kind==='finance-bill'){
     title='Adicionar conta a pagar';
     content=`${field('Descrição','description','Ex.: Internet, aluguel, mensalidade','text',true,'maxlength="200"')}
@@ -1051,7 +1429,7 @@ function addDialog(kind){
     if(!spaceForView())return;
     title='Adicionar bloco';content=`<label class="form-field"><span>Tipo de bloco</span><select name="kind" id="block-kind"><option value="note">Nota</option><option value="check">Checklist</option><option value="link">Link</option></select></label>${field('Título','title','Dê um nome ao bloco','text',true,'maxlength="180"')}<label class="form-field"><span>Descrição (opcional)</span><textarea name="content" rows="4" maxlength="12000" placeholder="Anotações e detalhes"></textarea></label><label class="form-field block-url-field" hidden><span>Link completo</span><input name="url" placeholder="https://..." type="url"></label>`;
   }
-  openDialog(title,kind.startsWith('bank-')?'OPEN FINANCE':'ADICIONAR',`<form data-form="${kind}" class="dialog-form">${content}${kind==='bank-credentials'&&!window.wndBank?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
+  openDialog(title,kind.startsWith('bank-')?'OPEN FINANCE':kind==='finance-edit'||kind==='budget'?'FINANÇAS':'ADICIONAR',`<form data-form="${kind}" ${kind==='finance-edit'?`data-id="${escapeHTML(data.id)}"`:''} class="dialog-form">${content}${kind==='bank-credentials'&&!window.wndBank?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
   if(kind==='space-item')$('#block-kind').dispatchEvent(new Event('change',{bubbles:true}));
 }
 function jobDetail(id){
@@ -1061,13 +1439,81 @@ function jobDetail(id){
   const safeLink = raw => { try { const url=new URL(raw); return ['https:','http:'].includes(url.protocol)?url.href:''; } catch { return ''; } };
   const applicationUrl=safeLink(j.application_url || j.source_url);
   const sourceUrl=safeLink(j.source_url);
-  const details=[["Empresa",j.company],["Modalidade",j.contract_type||'Não informada'],["Remuneração",j.compensation||'Não divulgada'],["Origem",j.source||'Não informada'],["Aderência estimada",Number.isInteger(j.match_score)?`${j.match_score}/100`:'Não avaliada'],["Prazo",j.deadline?fmtDate(j.deadline):'Não informado'],["Verificação",j.verified_at?`Verificada em ${fmtTime(j.verified_at)}`:'Não verificada']];
+  const score=Number.isInteger(j.match_score)?j.match_score:null;
+  const highlights=jobHighlights(j);
+  const details=[["Empresa",j.company],["Local",j.location||'Não informado'],["Modalidade",j.contract_type||'Não informada'],["Remuneração",j.compensation||'Não divulgada'],["Origem",j.source||'Não informada'],["Prazo",j.deadline?fmtDate(j.deadline):'Não informado'],["Verificação",j.verified_at?`Verificada em ${fmtTime(j.verified_at)}`:'Não verificada'],["Envio",j.channel==='email'?'Por e-mail (Gmail)':j.channel==='form'?'Formulário no site':'Manual']];
+  const why=score!==null||highlights.length||j.match_reason?`<section class="job-why">
+    <div class="job-why-score">${score!==null?ringMeter(score,{tone:scoreTone(score),size:56,stroke:6,text:String(score),label:`Aderência ${score} de 100`}):iconTile('spark','accent',{size:'lg',round:true})}
+      <div><h3>Por que combina</h3><p>${score!==null?`Aderência estimada de ${score}/100 com as suas preferências.`:'Avaliação feita a partir das suas preferências.'}</p></div></div>
+    ${highlights.length?`<ul class="job-why-list">${highlights.map(h=>`<li>${icon('check',15)}<span>${escapeHTML(h)}</span></li>`).join('')}</ul>`:j.match_reason?`<p class="job-why-text">${text(j.match_reason)}</p>`:''}
+    ${j.match_highlights?.matched_keywords?.length?`<div class="job-why-keywords"><span>Palavras encontradas</span>${j.match_highlights.matched_keywords.map(k=>`<span class="job-highlight">${escapeHTML(k)}</span>`).join('')}</div>`:''}
+  </section>`:'';
   const deleteAction=`<button type="button" class="button danger-text" data-action="delete-job" data-id="${j.id}">Excluir vaga</button>`;
-  const form=editable?`<form data-form="opportunity" data-id="${j.id}" class="dialog-form job-form"><label class="form-field"><span>Apresentação personalizada</span><textarea rows="8" name="cover_letter" placeholder="Apresentação a ser revisada antes de aprovar">${escapeHTML(j.cover_letter)}</textarea></label><div class="two-fields">${field('Assunto do e-mail','subject','','text',false,`value="${escapeHTML(j.subject)}"`)}${field('Destinatário (se envio por e-mail)','recipient','','email',false,`value="${escapeHTML(j.recipient)}"`)}</div>${field('Caminho do currículo','resume_path','Caminho local do arquivo','text',false,`value="${escapeHTML(j.resume_path)}"`)}<label class="form-field"><span>Ajustes no currículo</span><textarea rows="2" name="resume_notes">${escapeHTML(j.resume_notes)}</textarea></label><div class="form-actions split-actions"><div><button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar</button>${deleteAction}</div><div><button class="button outline" type="submit">Salvar alterações</button><button class="button primary" type="button" data-action="approve-job" data-id="${j.id}">${icon('check',16)} Aprovar</button></div></div></form>`:`<section class="read-only-letter"><h3>Apresentação preparada</h3><p>${j.cover_letter?escapeHTML(j.cover_letter).replaceAll('\n','<br>'):'Nenhuma apresentação cadastrada.'}</p>${j.resume_path?`<div class="spec-row"><span>Currículo</span><strong>${text(j.resume_path)}</strong></div>`:''}</section><div class="form-actions">${j.status==='approved'?button('Preparar arquivos','packet-job','download'):''}${canReject?`<button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar vaga</button>`:''}${!['submitting','submitted'].includes(j.status)?deleteAction:''}<button class="button outline" data-action="close-dialog">Fechar</button></div>`;
+  const folder=state.resumeFolder;
+  const resumeHelp=j.resume_outside_folder
+    ?`<span class="resume-warning">${icon('shield',13)} Este currículo está fora da pasta ${folder?`<strong>${escapeHTML(folder)}</strong>`:'de currículos do Kito'}. Você pode salvar a vaga normalmente, mas para enviar por e-mail mova o arquivo para essa pasta e informe o nome dele aqui.</span>`
+    :`Use um PDF, DOC ou DOCX salvo ${folder?`em <strong>${escapeHTML(folder)}</strong>`:'na pasta de currículos do Kito'}. Pode informar só o nome do arquivo.`;
+  const recipientNote=j.channel==='email'&&j.requires_recipient_confirmation?`<p class="job-confirm-hint">${icon('shield',15)}<span>O destinatário veio da importação e ainda não foi confirmado. Você vai revisar destinatário e anexo antes do envio.</span></p>`:'';
+  const form=editable?`<form data-form="opportunity" data-id="${j.id}" class="dialog-form job-form"><label class="form-field"><span>Apresentação personalizada</span><textarea rows="8" name="cover_letter" placeholder="Apresentação a ser revisada antes de aprovar">${escapeHTML(j.cover_letter)}</textarea></label><div class="two-fields">${field('Assunto do e-mail','subject','','text',false,`value="${escapeHTML(j.subject)}"`)}${field('Destinatário (se envio por e-mail)','recipient','','email',false,`value="${escapeHTML(j.recipient)}"`)}</div>${recipientNote}<label class="form-field"><span>Currículo</span><input name="resume_path" type="text" placeholder="curriculo.pdf" value="${escapeHTML(j.resume_outside_folder?j.resume_path:(j.resume_name||j.resume_path||''))}"><small>${resumeHelp}</small></label><label class="form-field"><span>Ajustes no currículo</span><textarea rows="2" name="resume_notes">${escapeHTML(j.resume_notes)}</textarea></label><div class="form-actions split-actions"><div><button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar</button>${deleteAction}</div><div><button class="button outline" type="submit">Salvar alterações</button><button class="button primary" type="button" data-action="approve-job" data-id="${j.id}">${icon('check',16)} Aprovar</button></div></div></form>`:`<section class="read-only-letter"><h3>Apresentação preparada</h3><p>${j.cover_letter?escapeHTML(j.cover_letter).replaceAll('\n','<br>'):'Nenhuma apresentação cadastrada.'}</p>${j.resume_name||j.resume_path?`<div class="spec-row"><span>Currículo</span><strong>${text(j.resume_name||j.resume_path)}</strong></div>`:''}${j.channel==='email'&&j.recipient?`<div class="spec-row"><span>Destinatário</span><strong>${text(j.recipient)}</strong></div>`:''}</section><div class="form-actions">${j.status==='approved'?button('Preparar arquivos','packet-job','download'):''}${canReject?`<button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar vaga</button>`:''}${!['submitting','submitted'].includes(j.status)?deleteAction:''}<button class="button outline" data-action="close-dialog">Fechar</button></div>`;
   const links=`<div class="job-links">${sourceUrl?`<a href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer">Anúncio original ${icon('external',14)}</a>`:''}${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" target="_blank" rel="noopener noreferrer" class="${j.channel==='email'?'':'job-apply-link'}">${j.channel==='email'?'Página da oportunidade':'Candidatar-se no site'} ${icon('external',14)}</a>`:''}</div>`;
-  const disclaimer=j.channel==='email'?'Após aprovação, o Gmail conectado envia a apresentação e o currículo indicado. Se estiver desconectado, a candidatura aprovada fica na fila.':'Após aprovação, use o link de inscrição para enviar sua candidatura pelo site da vaga.';
-  openDialog(j.title.toString(),`${j.company} · ${statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status)}${links}</div><div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${j.requirements?`<section class="job-description"><h3>Requisitos</h3><p>${text(j.requirements)}</p></section>`:''}${j.match_reason?`<section class="job-description"><h3>Por que combina com você</h3><p>${text(j.match_reason)}</p></section>`:''}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes)}</div>`:''}${j.status==='needs_action'&&applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} Abrir inscrição</a>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
+  const disclaimer=j.channel==='email'?'Ao aprovar, você confirma destinatário e anexo. Depois disso o Gmail conectado envia a apresentação e o currículo. Se estiver desconectado, a candidatura fica na fila.':'Após aprovação, use o link de inscrição para enviar sua candidatura pelo site da vaga.';
+  openDialog(j.title.toString(),`${j.company} · ${statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status)}${links}</div>${why}<div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${j.requirements?`<section class="job-description"><h3>Requisitos</h3><p>${text(j.requirements)}</p></section>`:''}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes)}</div>`:''}${j.status==='needs_action'&&applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} Abrir inscrição</a>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
   $('#dialog').dataset.jobId=id;
+}
+// Confirmação obrigatória antes de aprovar um envio por e-mail: destinatário e anexo em destaque.
+function confirmEmailApplication(job, values){
+  const recipient=String(values?.recipient??job.recipient??'').trim();
+  const resume=String(values?.resume_path??job.resume_name??job.resume_path??'').trim();
+  const fileName=resume.split(/[\\/]/).pop();
+  return new Promise(resolve=>{
+    const previousFocus=document.activeElement;
+    const backdrop=document.createElement('div');
+    backdrop.className='kito-confirm-backdrop';
+    backdrop.innerHTML=`<section class="kito-confirm job-send-confirm" role="alertdialog" aria-modal="true" aria-labelledby="job-send-title" aria-describedby="job-send-detail">
+      <span class="dialog-label">ENVIO POR E-MAIL</span>
+      <h2 id="job-send-title">Confirmar envio da candidatura</h2>
+      <p id="job-send-detail">O Gmail conectado vai enviar sua apresentação para este endereço. Confira antes de continuar.</p>
+      <div class="send-summary">
+        <div class="send-summary-row">${iconTile('mail','blue',{round:true})}<span><small>Para</small><strong class="send-recipient"></strong></span></div>
+        <div class="send-summary-row">${iconTile('note','indigo',{round:true})}<span><small>Anexo</small><strong class="send-attachment"></strong></span></div>
+        <div class="send-summary-row">${iconTile('briefcase','orange',{round:true})}<span><small>Vaga</small><strong class="send-job"></strong></span></div>
+      </div>
+      <div class="kito-confirm-actions"><button type="button" class="button outline" data-confirm="cancel">Revisar</button><button type="button" class="button primary" data-confirm="accept">Confirmar e aprovar</button></div>
+    </section>`;
+    backdrop.querySelector('.send-recipient').textContent=recipient||'Nenhum destinatário informado';
+    backdrop.querySelector('.send-attachment').textContent=fileName||'Sem currículo anexado';
+    backdrop.querySelector('.send-job').textContent=`${job.title} · ${job.company}`;
+    const accept=backdrop.querySelector('[data-confirm="accept"]');
+    if(!recipient)accept.disabled=true;
+    document.body.append(backdrop);
+    const buttons=[...backdrop.querySelectorAll('button:not(:disabled)')];
+    const finish=confirmed=>{backdrop.remove();if(previousFocus?.isConnected)previousFocus.focus();resolve(confirmed);};
+    backdrop.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();finish(false);}
+      if(event.key==='Tab'){const first=buttons[0],last=buttons.at(-1);
+        if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+        else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}
+    });
+    backdrop.addEventListener('click',event=>{
+      if(event.target===backdrop)finish(false);
+      else if(event.target.closest('[data-confirm]'))finish(event.target.closest('[data-confirm]').dataset.confirm==='accept');
+    });
+    buttons[0].focus();
+  });
+}
+// Resultado da busca por fonte: encontradas, novas, erros e fontes puladas pelo intervalo mínimo.
+function searchResultDialog(result){
+  const sources=result.sources||[];
+  openDialog('Resultado da busca','VAGAS',`<div class="search-result">
+    <div class="search-result-summary">${metricCard({icon:'briefcaseSearch',tone:'blue',label:'Anúncios analisados',value:String(result.found||0)})}${metricCard({icon:'spark',tone:'green',label:'Vagas novas',value:String(result.added||0)})}${metricCard({icon:'dots',tone:'gray',label:'Fora do perfil ou repetidas',value:String((result.excluded||0)+(result.duplicates||0))})}</div>
+    <div class="list-plain search-sources">${sources.map(s=>{
+      const tone=s.error?'red':s.skipped?'gray':s.added?'green':'blue';
+      const status=s.error?`Falhou: ${s.error}`:s.skipped?'Consultada há pouco. Tente de novo mais tarde.':`${s.found} anúncios · ${s.added} ${s.added===1?'nova':'novas'} · ${s.duplicates||0} repetidas · ${s.excluded||0} fora do perfil`;
+      return `<div class="list-row">${iconTile(s.error?'close':s.skipped?'clock':'check',tone,{round:true,size:'sm'})}<div class="row-body"><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(status)}</small></div></div>`;
+    }).join('')}</div>
+    ${result.added?'':'<p class="bank-dialog-help">Nenhuma vaga nova dentro do seu perfil. Ajuste as palavras-chave ou a pontuação mínima em Preferências para ampliar a busca.</p>'}
+    <div class="form-actions">${button('Preferências','go-settings','settings','button outline')}${result.added?button('Revisar vagas novas','go-vagas','check','button primary'):'<button type="button" class="button primary" data-action="close-dialog">Fechar</button>'}</div>
+  </div>`);
 }
 function historyDialog(){const h=state.activity||{runs:[],events:[]};openDialog('Histórico de buscas','EXECUÇÕES',`<div class="history-block"><h3>Execuções recentes</h3>${h.runs.length?h.runs.map(r=>`<div class="history-row"><span>${fmtTime(r.started_at)}</span><strong>${r.status==='completed'?'Concluída':r.status==='running'?'Em andamento':'Falhou'}</strong><small>${r.added} novas · ${r.found} encontradas</small></div>`).join(''):'<p class="empty-small">Nenhuma execução registrada neste banco de dados.</p>'}</div><div class="history-block"><h3>Atividade das vagas</h3>${h.events.length?h.events.slice(0,12).map(r=>`<div class="history-row"><span>${fmtTime(r.created_at)}</span><strong>${text(r.type)}</strong><small>${text(r.detail)}</small></div>`).join(''):'<p class="empty-small">Sem atividades registradas.</p>'}</div>`);}
 
@@ -1134,6 +1580,14 @@ document.addEventListener('focusout',()=>{
   if(!pendingRefreshRender)return;
   setTimeout(()=>{if(pendingRefreshRender && !editingInProgress()){pendingRefreshRender=false;render();}},100);
 });
+document.addEventListener('click',event=>{
+  for(const menu of document.querySelectorAll('details.row-menu[open]'))if(!menu.contains(event.target))menu.open=false;
+},true);
+document.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  const menu=document.activeElement?.closest?.('details.row-menu[open]')||document.querySelector('details.row-menu[open]');
+  if(menu){event.preventDefault();event.stopPropagation();menu.open=false;menu.querySelector('summary')?.focus();}
+},true);
 document.addEventListener('click',async event=>{
   const nav=event.target.closest('a[data-view]');if(nav){event.preventDefault();navigate(nav.dataset.view,true,true);return;}
   const target=event.target.closest('[data-action]');if(!target)return;
@@ -1142,6 +1596,11 @@ document.addEventListener('click',async event=>{
   if(action==='download-update')return window.wndWindow?.openUpdate?.().catch(()=>toast('Não foi possível abrir a página de download.','error'));
   if(action==='set-theme'){
     applyTheme(target.dataset.theme);
+    render();
+    return;
+  }
+  if(action==='set-accent'){
+    applyAccent(target.dataset.accent);
     render();
     return;
   }
@@ -1170,7 +1629,12 @@ document.addEventListener('click',async event=>{
   if(action==='mail-connect')return connectMail();
   if(action==='mail-connect-cancel')return cancelMailConnect();
   if(action==='edit-bank-category'){
-    const entry=state.banking?.transactions?.find(t=>t.id===id);
+    let entry=state.banking?.transactions?.find(t=>t.id===id);
+    if(!entry){
+      const row=(state.financeOverview?.transactions||[]).find(t=>t.source==='bank'&&t.id===id);
+      if(row)entry={id:row.id,description:row.description,amount_cents:row.amountCents,currency:row.currency,
+        category_label:row.category,category_override:row.overridden?row.category:''};
+    }
     if(!entry)return toast('Movimentação não encontrada.','error');
     const options=`<option value="">Automática (${text(entry.category_label)})</option>${bankCategoryOptions(entry.category_override)}`;
     return openDialog('Corrigir categoria','MOVIMENTAÇÃO BANCÁRIA',
@@ -1228,7 +1692,41 @@ document.addEventListener('click',async event=>{
     main.querySelector('[data-action="reset-overview-layout"]')?.focus();
     toast('Layout padrão restaurado.');
   });
-   if(action.startsWith('go-'))return navigate(action.slice(3),true,true);
+  if(action==='finance-month')return withBusy(target,async()=>{
+    const current=localDay().slice(0,7);
+    const base=state.financeMonth||current;
+    const value=target.dataset.value;
+    const next=value==='current'?current:shiftMonth(base,value==='prev'?-1:1);
+    if(next>current)return;
+    await showFinanceMonth(next===current?null:next);
+  });
+  if(action==='finance-range'){state.financeRange=target.dataset.value==='six'?'six':'month';render();return;}
+  if(action==='finance-category'){
+    const value=target.dataset.value||'';
+    state.financeCategory=state.financeCategory===value?'':value;
+    render();
+    if(state.financeCategory)main.querySelector('.finance-movements')?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+    return;
+  }
+  if(action==='finance-show-all'){state.financeShowAll=!state.financeShowAll;render();return;}
+  if(action==='bank-show-all'){state.bankShowAll=!state.bankShowAll;state.bankExpanded.movements=true;render();main.querySelector('[data-bank-section="movements"]')?.scrollIntoView({block:'nearest'});return;}
+  if(action==='edit-transaction'){
+    let entry=(state.hub.transactions||[]).find(t=>String(t.id)===String(id));
+    if(!entry){
+      const row=(state.financeOverview?.transactions||[]).find(t=>t.source==='manual'&&String(t.id)===String(id));
+      if(row)entry={id:row.id,description:row.description,type:row.kind==='income'?'income':'expense',amount_cents:row.amountCents,
+        category:row.categoryOriginal||row.category,category_standard:row.category,occurred_on:row.date};
+    }
+    if(!entry)return toast('Lançamento não encontrado.','error');
+    return addDialog('finance-edit',entry);
+  }
+  if(action==='edit-budget')return addDialog('budget',{category:target.dataset.category,limitCents:Number(target.dataset.limit)});
+  if(action==='remove-budget')return withBusy(target,async()=>{
+    if(!await confirmKito(`Remover o orçamento de ${target.dataset.category}? Os gastos continuam registrados.`))return;
+    await api('/api/finance/budgets/remove',{category:target.dataset.category});
+    await load();toast('Orçamento removido.');
+  });
+  if(action.startsWith('go-')){closeDialog();return navigate(action.slice(3),true,true);}
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
   if(action==='edit-space')return addDialog('space-edit');
@@ -1241,12 +1739,31 @@ document.addEventListener('click',async event=>{
     await api(`/api/spaces/${target.dataset.space}/items/${id}/delete`,{});await load();toast('Bloco excluído.');
   });
   if(action==='history')return historyDialog();
-  if(action==='search-new-jobs')return withBusy(target,async()=>{
-    const result=await api('/api/opportunities/search',{});
-    state.jobFilter='pending_review';
-    await load({forceRender:true});
-    toast(result.added?`${result.added} vaga(s) nova(s) encontrada(s) na ${result.source}.`:`Busca concluída na ${result.source}. Nenhuma vaga nova dentro do seu perfil.`);
-  });
+  if(action==='search-new-jobs'){
+    if(target.disabled)return;
+    target.disabled=true;target.classList.add('is-busy');
+    const label=target.querySelector('span');const original=label?.textContent;
+    if(label)label.textContent='Buscando...';
+    try{
+      const result=await api('/api/opportunities/search',{});
+      state.lastSearch=result;
+      if(result.added)state.jobFilter='pending_review';
+      await load({forceRender:true});
+      searchResultDialog(result);
+    }catch(error){
+      if(/palavras?-chave|preferências/i.test(error.message)){
+        if(await confirmKito(`${error.message} Abrir as preferências de vagas agora?`)){
+          navigate('settings',true,false);
+          main.querySelector('.job-preferences-panel')?.scrollIntoView({block:'start'});
+          main.querySelector('.job-preferences-form textarea[name="keywords"]')?.focus({preventScroll:true});
+        }
+      }else toast(error.message,'error');
+    }finally{
+      const current=main.querySelector('[data-action="search-new-jobs"]');
+      for(const el of new Set([target,current]))if(el){el.disabled=false;el.classList.remove('is-busy');const span=el.querySelector('span');if(span&&original)span.textContent=original;}
+    }
+    return;
+  }
   if(action==='job-filter'){
     state.jobFilter=target.dataset.filter;
     $$('.filter').forEach(el=>{const selected=el.dataset.filter===state.jobFilter;el.classList.toggle('selected',selected);el.setAttribute('aria-pressed',String(selected));});
@@ -1271,7 +1788,14 @@ document.addEventListener('click',async event=>{
   if(action==='refresh'){await withBusy(target,refreshAll);return;}
   if(action==='approve-job'||action==='reject-job')return withBusy(target,async()=>{
     if(action==='approve-job'){
-      const form=$('[data-form="opportunity"]');if(form){const values=Object.fromEntries(new FormData(form));await api(`/api/opportunities/${id}/edit`,values);}
+      const job=state.jobs.find(item=>item.id===id);
+      const form=$('[data-form="opportunity"]');
+      const values=form?Object.fromEntries(new FormData(form)):{};
+      if(job?.channel==='email'||job?.requires_recipient_confirmation){
+        // Envio por e-mail exige revisar destinatário e anexo; a confirmação vai junto com a edição.
+        if(!await confirmEmailApplication(job,values))return;
+        await api(`/api/opportunities/${id}/edit`,{...values,confirm_recipient:true});
+      }else if(form)await api(`/api/opportunities/${id}/edit`,values);
       const response=await api(`/api/opportunities/${id}/approve`,{});
       toast(response.message||'Oportunidade aprovada.',response.item?.status==='failed'?'error':undefined);
       closeDialog();await load();
@@ -1294,6 +1818,11 @@ document.addEventListener('change',async e=>{
   const t=e.target;
   if(t.id==='block-kind'){
     const urlField=$('.block-url-field');if(urlField){urlField.hidden=t.value!=='link';urlField.querySelector('input').required=t.value==='link';}return;
+  }
+  if(t.name==='type'&&t.closest('form[data-form="finance"],form[data-form="finance-edit"]')){
+    const select=t.form.querySelector('#finance-category-select');
+    if(select)select.innerHTML=categoryOptions(t.value,t.value==='income'?'Salário':'Alimentação');
+    return;
   }
   if(!t.dataset.action)return;
   if(t.dataset.action==='toggle-finance-bill')return withBusy(t,async()=>{
@@ -1361,8 +1890,12 @@ document.addEventListener('submit',async e=>{
     const kind=form.dataset.form,values=Object.fromEntries(new FormData(form).entries());
     let destination=null;
     if(kind==='job-preferences'){
-      for(const key of ['remote_only','exclude_senior','exclude_unpaid'])values[key]=new FormData(form).has(key);
+      const data=new FormData(form);
+      for(const key of ['remote_only','exclude_senior','exclude_unpaid'])values[key]=data.has(key);
       values.min_score=Number(values.min_score);
+      values.sources=JOB_SOURCES.map(([sourceId])=>sourceId).filter(sourceId=>data.has(`source_${sourceId}`));
+      for(const key of Object.keys(values))if(key.startsWith('source_'))delete values[key];
+      if(!values.sources.length)throw Error('Escolha pelo menos uma fonte de vagas.');
       await api('/api/preferences/jobs',values);
       await load();
       toast('Preferências de vagas atualizadas.');
@@ -1402,16 +1935,19 @@ document.addEventListener('submit',async e=>{
       await api(`/api/spaces/${spaceForView().id}/items`,values);closeDialog();toast('Bloco adicionado.');
     }
     else{
-      const endpoint={task:'tasks',routine:'routines',finance:'transactions','finance-bill':'finance/bills',shortcut:'shortcuts'}[kind];
-      if(kind==='finance'||kind==='finance-bill'){
+      const endpoint={task:'tasks',routine:'routines',finance:'transactions','finance-edit':`transactions/${encodeURIComponent(form.dataset.id||'')}/edit`,
+        'finance-bill':'finance/bills',budget:'finance/budgets',shortcut:'shortcuts'}[kind];
+      if(kind==='finance'||kind==='finance-edit'||kind==='finance-bill'||kind==='budget'){
         const normalized=values.amount.trim().replace(/\s|R\$/gi,'');
         const numeric=normalized.includes(',')?normalized.replace(/\./g,'').replace(',','.'):normalized;
         const cents=Math.round(Number(numeric)*100);
         if(!Number.isSafeInteger(cents)||cents<=0)throw Error('Informe um valor válido, como 49,90.');
         values.amount_cents=cents;delete values.amount;
         if(kind==='finance-bill')values.repeat_monthly=values.repeat_monthly==='on';
+        if(kind==='budget'){values.limit_cents=values.amount_cents;delete values.amount_cents;}
       }
-      await api(`/api/${endpoint}`,values);closeDialog();toast('Registro salvo.');
+      await api(`/api/${endpoint}`,values);closeDialog();
+      toast(kind==='finance-edit'?'Lançamento atualizado.':kind==='budget'?'Orçamento salvo.':'Registro salvo.');
     }
     await load();
     if(destination)navigate(destination);

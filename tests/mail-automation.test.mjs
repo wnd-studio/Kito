@@ -9,11 +9,14 @@ import { join } from 'node:path';
 const folder = mkdtempSync(join(tmpdir(), 'wnd-central-mail-'));
 process.env.VAGAS_DB_PATH = join(folder, 'test.sqlite');
 process.env.VAGAS_PORT = '0';
+process.env.KITO_RESUME_DIR = join(folder, 'curriculos');
 
 const core = await import('../core.mjs');
 const hub = await import('../hub.mjs');
-const { server, serverReady, setGmailService } = await import('../server.mjs');
+const { server, serverReady, setGmailService, sessionToken } = await import('../server.mjs');
 const base = await serverReady;
+const nativeFetch = globalThis.fetch;
+const fetch = (url, options = {}) => nativeFetch(url, { ...options, headers: { 'x-kito-session': sessionToken, ...(options.headers || {}) } });
 const response = await fetch(base);
 const html = await response.text();
 const csrf = html.match(/name="csrf-token" content="([^"]+)"/)?.[1];
@@ -73,15 +76,18 @@ const post = async (path, data = {}) => {
 };
 
 let jobNumber = 0;
-function newJob(channel = 'email') {
+function newJob(channel = 'email', { confirm = true } = {}) {
   const index = ++jobNumber;
-  return core.ingest({
+  const id = core.ingest({
     company: `Empresa de Teste ${index}`, title: 'Motion Designer',
     source_url: `https://example.org/careers/${index}`, application_url: `https://example.org/apply/${index}`,
     channel, recipient: 'rh@example.org', subject: 'Candidatura Motion Designer',
     cover_letter: 'Olá, envio minha candidatura à vaga de Motion Designer.',
     verification: { status: 'verified', checked_at: new Date().toISOString(), notes: 'Fonte de teste simulada.' }
   }).id;
+  // O usuário confirma o destinatário importado antes de aprovar o envio.
+  if (channel === 'email' && confirm) core.edit(id, { confirm_recipient: true });
+  return id;
 }
 
 after(async () => {
@@ -199,6 +205,51 @@ test('erro permanente do Gmail informa falha sem reenviar automaticamente', asyn
   await post('/api/mail/sync');
   assert.equal(core.get(id).status, 'failed');
   assert.equal(fake.sends, before);
+});
+
+test('destinatário importado exige confirmação explícita pela API antes do envio', async () => {
+  fake.mode = 'confirmed';
+  fake.authorized = true;
+  const id = newJob('email', { confirm: false });
+  const before = fake.sends;
+  const listed = (await (await fetch(base + '/api/opportunities')).json());
+  const item = listed.items.find(entry => entry.id === id);
+  assert.equal(item.requires_recipient_confirmation, true);
+  assert.equal(item.recipient_confirmed, false);
+  assert.equal(item.resume_name, '');
+  assert.ok(listed.resume_folder.endsWith('curriculos'));
+  const blocked = await post(`/api/opportunities/${id}/approve`);
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.body.error, /Confirme o destinatário/);
+  assert.equal(fake.sends, before);
+  const confirmed = await post(`/api/opportunities/${id}/edit`, { confirm_recipient: true });
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.item.recipient_confirmed, true);
+  assert.equal(confirmed.body.item.requires_recipient_confirmation, false);
+  const approved = await post(`/api/opportunities/${id}/approve`);
+  assert.equal(approved.body.item.status, 'submitted');
+  assert.equal(fake.sends, before + 1);
+});
+
+test('abrir conversa não marca como lida; POST /read marca', async () => {
+  fake.mode = 'confirmed';
+  fake.authorized = true;
+  const id = newJob();
+  await post(`/api/opportunities/${id}/approve`);
+  const link = core.mailLinks().find(entry => entry.opportunity_id === id);
+  assert.ok(link);
+  assert.equal(core.markMailReplyNotified(id, 'reply123mock'), true);
+  const unread = async () => (await (await fetch(base + '/api/mail/status')).json()).linked.find(entry => entry.opportunityId === id).unread;
+  assert.equal(await unread(), true);
+  const opened = await fetch(`${base}/api/mail/threads/${link.thread_id}`);
+  assert.equal(opened.status, 200);
+  assert.equal(typeof (await opened.json()).thread.replyTo, 'string');
+  assert.equal(await unread(), true, 'GET não pode ter efeito colateral');
+  const read = await post(`/api/mail/threads/${link.thread_id}/read`);
+  assert.equal(read.status, 200);
+  assert.equal(read.body.acknowledged, true);
+  assert.equal(await unread(), false);
+  assert.equal((await post('/api/mail/threads/naovinculada1/read')).body.acknowledged, false);
 });
 
 test('cada vaga verificada gera um único aviso para o próprio e-mail sem candidatura', async () => {

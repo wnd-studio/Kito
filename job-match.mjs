@@ -1,77 +1,123 @@
-// Triagem configurável dos resultados pesquisados pelo agente.
+// Triagem configurável dos resultados pesquisados.
 // A pontuação textual não substitui a conferência da vaga e dos requisitos.
-import { DEFAULT_JOB_PREFERENCES, searchTerms } from './job-preferences.mjs';
-const fold = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+import { DEFAULT_JOB_PREFERENCES, DEFAULT_REMOTE_ELIGIBILITY, searchTerms } from './job-preferences.mjs';
+
+export const fold = text => String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Palavras curtas ("ux", "ui") só contam como palavra inteira.
+export function containsTerm(text, term) {
+  if (!term) return false;
+  if (term.length <= 3) return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`).test(text);
+  return text.includes(term);
+}
+
+const SENIOR = /\b(senior|sr|lead|head|principal|staff|diretor|director|gerente|coordenador|manager)\b/;
+const JUNIOR = /estagi(?:o|ari[oa])|intern|junior|jr\b|assistente|trainee|entry.level/;
+const RESTRICTED_REGION = /(?:\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b.{0,30}\b(?:only|exclusiv[oa]?|somente)\b|\b(?:only|exclusiv[oa]?|somente)\b.{0,30}\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b|must (?:be based|reside|live) in (?:the )?(?:us|usa|united states|canada|uk|united kingdom|europe|emea))/;
+const MAX_POSTING_AGE = 60 * 86400000;
+
+const reject = (reason, extra = {}) => ({ accepted: false, reason, highlights: [], matched_keywords: [], ...extra });
 
 export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFERENCES) {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return { accepted: false, reason: 'Registro inválido.' };
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return reject('Registro inválido.');
   const title = fold(item.title);
   const requirements = fold(item.requirements);
   const description = fold(item.description);
   const location = fold(item.location);
   const contract = fold(item.contract_type);
-  const text = `${title} ${requirements} ${description}`;
+  const tags = fold(Array.isArray(item.tags) ? item.tags.join(' ') : item.tags);
+  const text = `${title} ${requirements} ${description} ${tags}`;
   const verification = item.verification;
   const checked = new Date(verification?.checked_at);
 
   if (!item.source || !item.source_url || !item.application_url || !item.match_reason || !item.requirements || !item.cover_letter) {
-    return { accepted: false, reason: 'Faltam origem, links, requisitos, motivo de aderência ou apresentação.' };
+    return reject('Faltam origem, links, requisitos, motivo de aderência ou apresentação.');
   }
   if (verification?.status !== 'verified' || String(verification.notes ?? '').trim().length < 20 || Number.isNaN(checked.getTime())) {
-    return { accepted: false, reason: 'Anúncio sem evidência suficiente de verificação.' };
+    return reject('Anúncio sem evidência suficiente de verificação.');
   }
   const verificationAge = at.getTime() - checked.getTime();
   if (verificationAge < -10 * 60000 || verificationAge > 7 * 86400000) {
-    return { accepted: false, reason: 'Verificação antiga ou com data futura. Confira a vaga novamente.' };
+    return reject('Verificação antiga ou com data futura. Confira a vaga novamente.');
   }
   if (item.deadline && /^\d{4}-\d{2}-\d{2}$/.test(item.deadline) && item.deadline < at.toISOString().slice(0, 10)) {
-    return { accepted: false, reason: 'O prazo de candidatura terminou.' };
+    return reject('O prazo de candidatura terminou.');
   }
-  const keywords=searchTerms(preferences.keywords).map(fold);
-  const excluded=searchTerms(preferences.excluded_terms).map(fold);
-  const localities=searchTerms(preferences.localities).map(fold);
-  if (excluded.some(term => text.includes(term))) return { accepted: false, reason: 'Termo excluído nas suas preferências.' };
-  if (preferences.exclude_senior && /\b(senior|sr|lead|head|principal|diretor|gerente|coordenador|manager)\b/.test(title)) {
-    return { accepted: false, reason: 'Cargo de liderança ou senioridade incompatível.' };
+  const posted = item.posted_at ? Date.parse(item.posted_at) : NaN;
+  const postingAge = Number.isNaN(posted) ? null : at.getTime() - posted;
+  if (postingAge !== null && postingAge > MAX_POSTING_AGE) return reject('Anúncio publicado há mais de 60 dias.');
+
+  const keywords = searchTerms(preferences.keywords).map(fold);
+  const excluded = searchTerms(preferences.excluded_terms).map(fold);
+  const localities = searchTerms(preferences.localities).map(fold);
+  const excludedHit = excluded.find(term => containsTerm(text, term));
+  if (excludedHit) return reject(`Termo excluído nas suas preferências (${excludedHit}).`);
+  if (preferences.exclude_senior && SENIOR.test(title)) {
+    return reject('Cargo de liderança ou senioridade incompatível.');
   }
   if (preferences.exclude_unpaid && /\b(unpaid|voluntari[oa]|nao remunerad[oa])\b/.test(`${contract} ${fold(item.compensation)}`)) {
-    return { accepted: false, reason: 'Oportunidade sem remuneração.' };
+    return reject('Oportunidade sem remuneração.');
   }
-  const matchedInTitle=keywords.filter(term => title.includes(term));
-  const matchedInText=keywords.filter(term => text.includes(term));
-  if (keywords.length && !matchedInText.length) return { accepted: false, reason: 'Cargo fora das áreas escolhidas nas preferências.' };
+  const matchedInTitle = keywords.filter(term => containsTerm(title, term));
+  const matchedInText = keywords.filter(term => containsTerm(text, term));
+  if (keywords.length && !matchedInText.length) return reject('Cargo fora das áreas escolhidas nas preferências.');
 
   const mode = `${location} ${contract}`;
-  const remote = /remot|home office|anywhere|worldwide|online|trabalho a distancia/.test(mode);
+  const remote = item.remote === true || /remot|home office|anywhere|worldwide|online|trabalho a distancia/.test(mode);
   const local = localities.some(term => location.includes(term));
-  if (preferences.remote_only && !remote) return { accepted: false, reason: 'Vaga fora do modo remoto escolhido.' };
+  if (preferences.remote_only && !remote) return reject('Vaga fora do modo remoto escolhido.');
   const eligibility = `${location} ${requirements}`;
-  const restrictedRegion = /(?:\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b.{0,30}\b(?:only|exclusiv[oa]?|somente)\b|\b(?:only|exclusiv[oa]?|somente)\b.{0,30}\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b|must (?:be based|reside|live) in (?:the )?(?:us|usa|united states|canada|uk|united kingdom|europe|emea))/.test(eligibility);
+  const restrictedRegion = RESTRICTED_REGION.test(eligibility);
   const regionBoundRemote = remote && /\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b/.test(location)
     && !/\b(?:brazil|brasil|latam|latin america|worldwide|anywhere|global)\b/.test(location);
   if (localities.length && (restrictedRegion || regionBoundRemote)) {
-    return { accepted: false, reason: 'Restrição territorial incompatível com candidatura do Brasil.' };
+    return reject('Restrição territorial incompatível com candidatura do Brasil.');
   }
   const unspecifiedLocation = /^(?:|brasil|brazil|a definir|a combinar|nao informado|nao divulgad[oa]|nacional|latam)$/.test(location);
   if (localities.length && !remote && !local && (!unspecifiedLocation || /presencial|hibrid|on.site|on site/.test(mode))) {
-    return { accepted: false, reason: 'Vaga presencial ou híbrida fora das regiões escolhidas.' };
+    return reject('Vaga presencial ou híbrida fora das regiões escolhidas.');
   }
 
   const role = keywords.length ? (matchedInTitle.length ? 34 : 26) : 28;
   const skills = Math.min(40, role + Math.min(3, matchedInText.length) * 2);
-  const junior = /estagi(?:o|ari[oa])|intern|junior|jr\b|assistente|trainee/.test(`${title} ${contract}`);
+  const junior = JUNIOR.test(`${title} ${contract}`);
   const seniority = junior ? 20 : 14;
   const geography = remote || local ? 15 : 10;
-  const pay = /\b(r\$|us\$|usd|eur|euro|salario|bolsa)\s*[\d.,]+/i.test(fold(item.compensation)) ? 10 : 5;
-  const verificationPoints = verificationAge <= 3 * 86400000 ? 15 : 12;
-  const calculatedScore = skills + seniority + geography + pay + verificationPoints;
+  const paid = /\b(r\$|us\$|usd|eur|euro|brl|salario|bolsa)\s*[\d.,]+/i.test(fold(item.compensation));
+  const pay = paid ? 10 : 5;
+  const freshness = postingAge !== null ? postingAge : verificationAge;
+  const recency = freshness <= 3 * 86400000 ? 15 : freshness <= 14 * 86400000 ? 12 : 9;
+  const calculatedScore = skills + seniority + geography + pay + recency;
   const statedScore = item.match_score === undefined || item.match_score === null ? null : Number(item.match_score);
   if (statedScore !== null && (!Number.isInteger(statedScore) || statedScore < 0 || statedScore > 100)) {
-    return { accepted: false, reason: 'Pontuação declarada inválida.' };
+    return reject('Pontuação declarada inválida.');
   }
   // A avaliação editorial pode reduzir a nota, mas não elevar uma aderência
   // que os requisitos efetivamente identificados não sustentam.
   const score = statedScore === null ? calculatedScore : Math.min(statedScore, calculatedScore);
-  if (score < preferences.min_score) return { accepted: false, score, reason: `Aderência abaixo de ${preferences.min_score}/100.` };
-  return { accepted: true, score };
+
+  const originalTerms = searchTerms(preferences.keywords);
+  const labelOf = term => originalTerms.find(original => fold(original) === term) || term;
+  const highlights = [];
+  if (matchedInTitle.length) highlights.push(`Cargo cita ${matchedInTitle.slice(0, 3).map(labelOf).join(', ')}`);
+  const extraMatches = matchedInText.filter(term => !matchedInTitle.includes(term));
+  if (extraMatches.length) highlights.push(`Descrição menciona ${extraMatches.slice(0, 4).map(labelOf).join(', ')}`);
+  if (remote) highlights.push('Trabalho remoto');
+  else if (local) highlights.push('Na região escolhida');
+  if (junior) highlights.push('Nível de entrada ou estágio');
+  if (paid) highlights.push('Remuneração informada');
+  if (postingAge !== null && postingAge <= 3 * 86400000) highlights.push('Publicada nos últimos 3 dias');
+  const breakdown = { role: skills, seniority, geography, pay, recency };
+  if (score < preferences.min_score) {
+    return reject(`Aderência abaixo de ${preferences.min_score}/100.`, { score, highlights, breakdown, matched_keywords: matchedInText.map(labelOf) });
+  }
+  return { accepted: true, score, reason: '', highlights, breakdown, matched_keywords: matchedInText.map(labelOf) };
+}
+
+// Elegibilidade de vagas remotas para quem está no Brasil (usada na busca).
+export function remoteEligible(location, terms = DEFAULT_REMOTE_ELIGIBILITY) {
+  const place = fold(location).trim();
+  const accepted = searchTerms(terms).map(fold);
+  if (!place || !accepted.length) return true;
+  return accepted.some(term => containsTerm(place, term));
 }

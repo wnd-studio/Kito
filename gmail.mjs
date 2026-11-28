@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { claimSubmission, get, linkMail, transition, uncertainMailSubmissions,
-  claimJobAlert, markJobAlertSent, failJobAlert, unresolvedJobAlerts } from './core.mjs';
+  claimJobAlert, markJobAlertSent, failJobAlert, unresolvedJobAlerts, resolveResumePath } from './core.mjs';
 
 const SCOPES = ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/gmail.send'];
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -105,8 +105,10 @@ export function makeMime({ from, to, subject, body, inReplyTo = '', references =
   return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
 }
 
-export function readAttachment(path) {
-  if (!path) return null;
+export function readAttachment(rawPath) {
+  if (!rawPath) return null;
+  // Só anexa arquivos PDF/DOC/DOCX dentro da pasta de currículos do Kito.
+  const path = resolveResumePath(rawPath);
   if (!existsSync(path)) throw Error('O currículo indicado não existe neste computador.');
   const extension = extname(path).toLowerCase();
   const types = { '.pdf': 'application/pdf', '.doc': 'application/msword',
@@ -394,13 +396,22 @@ export class GmailService {
     return message.id && message.threadId ? { id:message.id, threadId:message.threadId } : null;
   }
 
+  // Calcula para quem uma resposta nesta conversa será enviada (Reply-To tem prioridade).
+  // A interface mostra esse endereço antes do envio.
+  replyRecipient(thread) {
+    const own = this.settings().email?.toLowerCase();
+    const previous = [...(thread?.messages || [])].reverse().find(message => {
+      try { return addressFrom(message.from).toLowerCase() !== own; } catch { return false; }
+    });
+    if (!previous || !previous.messageId) return null;
+    return { to: addressFrom(previous.replyTo || previous.from), previous };
+  }
+
   async reply(threadId, body) {
     const thread = await this.getThread(threadId);
-    const previous = [...thread.messages].reverse().find(message => {
-      try { return addressFrom(message.from).toLowerCase() !== this.settings().email?.toLowerCase(); } catch { return false; }
-    });
-    if (!previous || !previous.messageId) throw Error('Não foi possível identificar o destinatário desta conversa.');
-    const to = addressFrom(previous.replyTo || previous.from);
+    const target = this.replyRecipient(thread);
+    if (!target) throw Error('Não foi possível identificar o destinatário desta conversa.');
+    const { to, previous } = target;
     const references = `${previous.references} ${previous.messageId}`.trim();
     return this.send({ to, subject:/^re:/i.test(thread.subject) ? thread.subject : `Re: ${thread.subject}`,
       body, threadId, inReplyTo:previous.messageId, references });

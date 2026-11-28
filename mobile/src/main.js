@@ -6,47 +6,93 @@ import { Share } from '@capacitor/share';
 import { Browser } from '@capacitor/browser';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
-import { initialData, normalizeData, today, month, money, parseCents, safeUrl, billForMonth, totals, newEntry } from './model.js';
+import { initialData, normalizeData, today, month, money, parseCents, safeUrl, billForMonth, newEntry,
+  JOB_STATUSES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, DEFAULT_CATEGORY, categoryMeta, monthSummary, monthHistory,
+  shiftMonth, APPEARANCES, ACCENTS } from './model.js';
 
 const storageKey = 'kito.mobile.data.v1';
 const native = Capacitor.isNativePlatform();
 const main = document.querySelector('#main');
 const tabs = document.querySelector('#tabs');
+const header = document.querySelector('#app-header');
+const headerTitle = document.querySelector('#header-title');
 const editor = document.querySelector('#editor');
 const form = document.querySelector('#editor-form');
+const editorFieldsBox = document.querySelector('#editor-fields');
 const confirmDialog = document.querySelector('#confirm-dialog');
 const toast = document.querySelector('#toast');
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
 const navigation = [
-  ['home', 'Hoje', 'home'], ['tasks', 'Tarefas', 'check'],
-  ['routine', 'Rotina', 'calendar'], ['finance', 'Finanças', 'wallet'],
+  ['home', 'Hoje', 'today'], ['tasks', 'Tarefas', 'checklist'],
+  ['routine', 'Rotina', 'repeat'], ['finance', 'Finanças', 'wallet'],
   ['more', 'Mais', 'grid']
 ];
 const pages = {home:'Hoje', tasks:'Tarefas', routine:'Rotina', finance:'Finanças', more:'Mais',
   jobs:'Vagas', spaces:'Espaços', shortcuts:'Atalhos', settings:'Configurações'};
+const kindNames = {tasks:'tarefa', routines:'atividade', transactions:'lançamento', bills:'conta', jobs:'vaga', spaces:'espaço', shortcuts:'atalho'};
+const kindGender = {tasks:'a', routines:'a', transactions:'o', bills:'a', jobs:'a', spaces:'o', shortcuts:'o'};
+
+// Ícones de linha no espírito do SF Symbols (mesmo conjunto do Kito para Windows).
 const icons = {
-  home:'<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
-  check:'<rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/>',
-  calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/>',
-  wallet:'<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 9h18M16 14h2"/>',
-  grid:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  today:'<rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.8v3.4M16 2.8v3.4"/><circle cx="12" cy="15" r="2.2"/>',
+  checklist:'<path d="m3.8 6.2 1.6 1.6 2.8-3M3.8 12.7l1.6 1.6 2.8-3M11 6.5h9M11 13h9M11 19.5h9M4.5 19.5h2"/>',
+  repeat:'<path d="M17 3.5 20 6.5l-3 3M4 11V9.5a3 3 0 0 1 3-3h13M7 20.5 4 17.5l3-3M20 13v1.5a3 3 0 0 1-3 3H4"/>',
+  wallet:'<path d="M19 7.5V6a2 2 0 0 0-2-2H6a2.5 2.5 0 0 0 0 5h13a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 20H6a2.5 2.5 0 0 1-2.5-2.5v-11"/><circle cx="16.5" cy="14.5" r="1.2"/>',
+  grid:'<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
-  chevron:'<path d="m9 18 6-6-6-6"/>',
-  trash:'<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/>',
-  external:'<path d="M13 5h6v6M19 5l-9 9"/><path d="M19 14v5H5V5h5"/>',
-  arrow:'<path d="m7 14 5-5 5 5"/>',
-  file:'<path d="M7 3h8l5 5v13H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM14 3v6h6"/>',
-  settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
-  briefcase:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 12h18"/>',
-  book:'<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 7h6M9 12h6"/>',
-  link:'<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>'
+  chevron:'<path d="m9.5 6 6 6-6 6"/>',
+  chevronLeft:'<path d="m14.5 6-6 6 6 6"/>',
+  trash:'<path d="M4.5 7h15M9.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v2M6.5 7l.8 11.5A2 2 0 0 0 9.3 20.5h5.4a2 2 0 0 0 2-1.9L17.5 7M10.2 11v5.5M13.8 11v5.5"/>',
+  pencil:'<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/>',
+  external:'<path d="M14 4.5h5.5V10M19.5 4.5 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  briefcase:'<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 12.5h18"/>',
+  folder:'<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.6l2 2.2H18a2.5 2.5 0 0 1 2.5 2.5V17a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 17Z"/>',
+  link:'<path d="M10.5 13.5a4.6 4.6 0 0 0 6.5 0l2.2-2.2a4.6 4.6 0 0 0-6.5-6.5l-1 1M13.5 10.5a4.6 4.6 0 0 0-6.5 0l-2.2 2.2a4.6 4.6 0 0 0 6.5 6.5l1-1"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.4A7.5 7.5 0 0 0 7 6.4l-2.4-.9-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.4 2.4h4l.4-2.4a7.5 7.5 0 0 0 2.6-1.5l2.4.9 2-3.4Z"/>',
+  download:'<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>',
+  upload:'<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 19.5h14"/>',
+  receipt:'<path d="M6 3.5h12v17l-2.5-1.5-2 1.5-1.5-1.5-1.5 1.5-2-1.5L6 20.5Z"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/>',
+  income:'<path d="M17.5 6.5 6.5 17.5M6.5 9v8.5H15"/>',
+  expense:'<path d="M6.5 17.5 17.5 6.5M9 6.5h8.5V15"/>',
+  trendUp:'<path d="m3.5 16.5 5.5-5.5 4 4 7-7.5M15 7.5h5v5"/>',
+  trendDown:'<path d="m3.5 7.5 5.5 5.5 4-4 7 7.5M15 16.5h5v-5"/>',
+  pie:'<path d="M11 3.6A8.5 8.5 0 1 0 20.4 13H11Z"/><path d="M14 3.5a7 7 0 0 1 6.5 6.5H14Z"/>',
+  check:'<path d="m6.5 12.5 3.5 3.5 7.5-8"/>',
+  // categorias
+  fork:'<path d="M7 3v7a2 2 0 0 0 2 2v9M11 3v7a2 2 0 0 1-2 2M9 3v6M16.5 21V3c-2 1.2-3 3.8-3 7v3h3"/>',
+  house:'<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h3.5v-6h3v6H17a1.5 1.5 0 0 0 1.5-1.5V9.5"/>',
+  car:'<path d="M5 16.5V12l1.8-4.4A2 2 0 0 1 8.7 6.3h6.6a2 2 0 0 1 1.9 1.3L19 12v4.5"/><path d="M3.5 12h17v4.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5ZM6 18v2M18 18v2"/>',
+  heart:'<path d="M12 20s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10Z"/>',
+  book:'<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5ZM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5Z"/>',
+  bag:'<path d="M5.5 8h13l-1 11.2a1.5 1.5 0 0 1-1.5 1.3H8a1.5 1.5 0 0 1-1.5-1.3Z"/><path d="M9 10V7a3 3 0 0 1 6 0v3"/>',
+  cloud:'<path d="M7 18.5h10.5a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.6A3.3 3.3 0 0 0 7 18.5Z"/>',
+  tv:'<rect x="3" y="5" width="18" height="12.5" rx="2.5"/><path d="M8 21h8M10.2 8.8v5.4L15 11.5Z"/>',
+  transfer:'<path d="M4 8.5h14.5M15 5l3.5 3.5L15 12M20 15.5H5.5M9 12l-3.5 3.5L9 19"/>',
+  dots:'<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  spark:'<path d="M12 3.5c.6 3.9 1.8 5.1 5.5 5.7v.6c-3.7.6-4.9 1.8-5.5 5.7h-.4c-.6-3.9-1.8-5.1-5.6-5.7v-.6c3.8-.6 5-1.8 5.6-5.7Z"/>',
+  refund:'<path d="M9 14.5 4.5 10 9 5.5"/><path d="M4.5 10H15a4.5 4.5 0 0 1 0 9h-3"/>',
+  coins:'<ellipse cx="9" cy="7" rx="5.5" ry="2.5"/><path d="M3.5 7v4c0 1.4 2.5 2.5 5.5 2.5S14.5 12.4 14.5 11V7M3.5 11v4c0 1.4 2.5 2.5 5.5 2.5 1.2 0 2.3-.2 3.2-.5"/><ellipse cx="16" cy="14.5" rx="4.5" ry="2"/><path d="M11.5 14.5v3c0 1.1 2 2 4.5 2s4.5-.9 4.5-2v-3"/>'
 };
-const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+const categoryIcon = {food:'fork', home:'house', transport:'car', health:'heart', education:'book', shopping:'bag',
+  subscriptions:'cloud', entertainment:'tv', taxes:'receipt', transfer:'transfer', other:'dots',
+  'income-salary':'briefcase', 'income-freelance':'spark', 'income-refund':'refund', 'income-investment':'trendUp', 'income-other':'coins'};
+const TONES = new Set(['red','orange','yellow','green','mint','teal','cyan','blue','indigo','purple','pink','brown','gray','accent']);
+const toneClass = tone => TONES.has(tone) ? tone : 'gray';
+
+const icon = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.dots}</svg>`;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
-const empty = (title, detail) => `<div class="empty"><span class="empty-glyph">✳</span><strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`;
-const buttonAdd = (type, label) => `<button class="button primary" data-add="${type}">${icon('plus', 17)} ${label}</button>`;
-const actionButtons = (kind, id) => `<div class="card-actions"><button class="icon-button" data-edit="${kind}" data-id="${id}" aria-label="Editar">Editar</button><button class="icon-button danger" data-remove="${kind}" data-id="${id}" aria-label="Excluir">${icon('trash', 17)}</button></div>`;
+const tile = (name, tone, size = '') => `<span class="tile tone-${toneClass(tone)}${size ? ` ${size}` : ''}">${icon(name, size === 'lg' ? 24 : 17)}</span>`;
+const categoryTile = (meta, size = '') => tile(categoryIcon[meta.icon] || 'dots', meta.tone, size);
+const empty = (glyph, tone, title, detail) => `<div class="empty">${tile(glyph, tone, 'lg')}<strong>${esc(title)}</strong><p>${esc(detail)}</p></div>`;
+const addButton = (type, label) => `<button class="pill-button" type="button" data-add="${type}">${icon('plus', 16)}<span>${esc(label)}</span></button>`;
+const editBody = (kind, id, inner) => `<button class="row-body row-hit" type="button" data-edit="${kind}" data-id="${id}">${inner}<span class="sr-only">, editar</span></button>`;
+const percentOf = (part, whole) => whole ? Math.round(part / whole * 100) : 0;
+const pct = value => value.toLocaleString('pt-BR', {maximumFractionDigits: 1});
+
 let data = initialData();
 let page = 'home';
+let financeMonth = month();
 let saving = Promise.resolve();
 let draftEditor = null;
 
@@ -54,7 +100,7 @@ function notify(message) {
   toast.textContent = message;
   toast.classList.add('show');
   clearTimeout(notify.timeout);
-  notify.timeout = setTimeout(() => toast.classList.remove('show'), 3200);
+  notify.timeout = setTimeout(() => toast.classList.remove('show'), 3000);
 }
 function persist() {
   const snapshot = JSON.stringify(data);
@@ -78,125 +124,321 @@ async function mutate(operation) {
     return false;
   }
 }
-function heading(kicker, title, sub = '', action = '') {
-  return `<div class="section-heading"><div><span class="eyebrow">${kicker}</span><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${action}</div>`;
+
+// ───────────── Aparência ─────────────
+function applyAppearance() {
+  const {appearance, accent} = data.settings;
+  const root = document.documentElement;
+  root.dataset.theme = APPEARANCES.includes(appearance) ? appearance : 'auto';
+  root.dataset.accent = ACCENTS.includes(accent) ? accent : 'kito';
+  const dark = appearance === 'dark' || (appearance === 'auto' && darkQuery.matches);
+  if (native) {
+    StatusBar.setStyle({style: dark ? Style.Dark : Style.Light}).catch(() => {});
+    if (Capacitor.getPlatform() === 'android') StatusBar.setBackgroundColor({color: dark ? '#000000' : '#f2f2f7'}).catch(() => {});
+  }
 }
-function section(title, content, right = '') {
-  return `<section class="section"><div class="section-title"><h2>${title}</h2>${right}</div>${content}</section>`;
+darkQuery.addEventListener?.('change', applyAppearance);
+
+// ───────────── Formatação ─────────────
+const shortDate = value => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return '';
+  const [year, mon, day] = value.split('-').map(Number);
+  const sameYear = year === new Date().getFullYear();
+  return new Intl.DateTimeFormat('pt-BR', {day:'numeric', month:'short', ...(sameYear ? {} : {year:'numeric'})})
+    .format(new Date(year, mon - 1, day)).replace('.', '');
+};
+const relativeDue = value => {
+  if (!value) return '';
+  if (value === today()) return 'Hoje';
+  if (value < today()) return `Atrasada · ${shortDate(value)}`;
+  return shortDate(value);
+};
+const monthName = (key, withYear = true) => {
+  const [year, mon] = key.split('-').map(Number);
+  const label = new Intl.DateTimeFormat('pt-BR', {month:'long', ...(withYear ? {year:'numeric'} : {})}).format(new Date(year, mon - 1, 1));
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+const shortMonth = key => {
+  const [year, mon] = key.split('-').map(Number);
+  return new Intl.DateTimeFormat('pt-BR', {month:'short'}).format(new Date(year, mon - 1, 1)).replace('.', '');
+};
+const compactMoney = cents => {
+  const value = Math.abs(cents) / 100;
+  if (value >= 1000) return `R$ ${(value / 1000).toLocaleString('pt-BR', {maximumFractionDigits: 1})} mil`;
+  return `R$ ${value.toLocaleString('pt-BR', {maximumFractionDigits: 0})}`;
+};
+
+// ───────────── Componentes ─────────────
+function largeTitle(title, subtitle = '', action = '') {
+  return `<header class="page-head"><div class="page-head-text"><h1 class="large-title">${esc(title)}</h1>${subtitle ? `<p class="page-sub">${esc(subtitle)}</p>` : ''}</div>${action}</header>`;
 }
+function group(title, content, right = '', footer = '') {
+  return `<section class="group">${title || right ? `<div class="group-head"><h2>${esc(title)}</h2>${right}</div>` : ''}<div class="inset">${content}</div>${footer ? `<p class="group-foot">${footer}</p>` : ''}</section>`;
+}
+function ring(value, tone, label) {
+  const radius = 21, circumference = 2 * Math.PI * radius;
+  const filled = Math.max(0, Math.min(100, value)) / 100 * circumference;
+  return `<svg class="ring tone-${toneClass(tone)}" width="52" height="52" viewBox="0 0 54 54" role="img" aria-label="${esc(label)}"><circle class="ring-track" cx="27" cy="27" r="${radius}" fill="none" stroke-width="6"/><circle class="ring-value" cx="27" cy="27" r="${radius}" fill="none" stroke-width="6" stroke-linecap="round" stroke-dasharray="${filled.toFixed(2)} ${circumference.toFixed(2)}" transform="rotate(-90 27 27)"/></svg>`;
+}
+function bar(value, tone, label) {
+  const width = Math.max(0, Math.min(100, value));
+  return `<svg class="bar tone-${toneClass(tone)}" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="${esc(label)}"><rect class="bar-track" width="100" height="6" rx="3"/><rect class="bar-value" width="${width.toFixed(1)}" height="6" rx="3"/></svg>`;
+}
+function donut(segments, centerTop, centerBottom) {
+  const radius = 54, stroke = 16, circumference = 2 * Math.PI * radius;
+  const total = segments.reduce((sum, item) => sum + item.amount_cents, 0);
+  const gap = segments.length > 1 ? 2 : 0;
+  let offset = 0;
+  const arcs = segments.map(item => {
+    const length = total ? item.amount_cents / total * circumference : 0;
+    const visible = Math.max(.5, length - gap);
+    const arc = `<circle class="donut-arc tone-${toneClass(item.tone)}" cx="70" cy="70" r="${radius}" fill="none" stroke-width="${stroke}" stroke-dasharray="${visible.toFixed(2)} ${(circumference - visible).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 70 70)"/>`;
+    offset += length;
+    return arc;
+  }).join('');
+  return `<svg class="donut" width="148" height="148" viewBox="0 0 140 140" role="img" aria-label="Gastos por categoria: ${esc(segments.map(item => `${item.name} ${pct(item.percent)}%`).join(', '))}"><circle class="donut-track" cx="70" cy="70" r="${radius}" fill="none" stroke-width="${stroke}"/>${arcs}<text x="70" y="68" text-anchor="middle" class="donut-top">${esc(centerTop)}</text><text x="70" y="86" text-anchor="middle" class="donut-bottom">${esc(centerBottom)}</text></svg>`;
+}
+function historyChart(history) {
+  const max = Math.max(1, ...history.flatMap(entry => [entry.income, entry.expense]));
+  const width = 320, height = 132, base = height - 20, slot = width / history.length, barWidth = 13;
+  const bars = history.map((entry, index) => {
+    const x = index * slot + slot / 2;
+    const incomeHeight = entry.income ? Math.max(3, entry.income / max * (base - 6)) : 0;
+    const expenseHeight = entry.expense ? Math.max(3, entry.expense / max * (base - 6)) : 0;
+    const current = entry.month === financeMonth ? ' is-current' : '';
+    return `<g class="chart-slot${current}"><rect class="chart-income" x="${(x - barWidth - 1.5).toFixed(1)}" y="${(base - incomeHeight).toFixed(1)}" width="${barWidth}" height="${incomeHeight.toFixed(1)}" rx="3.5"/><rect class="chart-expense" x="${(x + 1.5).toFixed(1)}" y="${(base - expenseHeight).toFixed(1)}" width="${barWidth}" height="${expenseHeight.toFixed(1)}" rx="3.5"/><text x="${x.toFixed(1)}" y="${height - 4}" text-anchor="middle" class="chart-label">${esc(shortMonth(entry.month))}</text></g>`;
+  }).join('');
+  const label = history.map(entry => `${monthName(entry.month)}: entrou ${money(entry.income)}, saiu ${money(entry.expense)}`).join('; ');
+  return `<svg class="history-chart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)}"><line class="chart-base" x1="0" x2="${width}" y1="${base + .5}" y2="${base + .5}"/>${bars}</svg>`;
+}
+function trend(changePercent, goodWhenUp, previousMonth) {
+  if (changePercent === null || changePercent === undefined) return `<span class="trend flat">Sem mês anterior</span>`;
+  if (changePercent === 0) return `<span class="trend flat">Igual ao mês anterior</span>`;
+  const up = changePercent > 0;
+  // Mesmo formato do desktop: sinal explícito e "vs. mês anterior".
+  return `<span class="trend ${up === goodWhenUp ? 'good' : 'bad'}">${icon(up ? 'trendUp' : 'trendDown', 13)}${up ? '+' : '−'}${pct(Math.abs(changePercent))}% vs. mês anterior</span>`;
+}
+
+// ───────────── Linhas ─────────────
 function taskRow(task) {
-  return `<article class="list-row ${task.done ? 'is-done' : ''}"><button class="tick ${task.done ? 'checked' : ''}" data-toggle="tasks" data-id="${task.id}" aria-label="${task.done ? 'Reabrir' : 'Concluir'} ${esc(task.title)}">${task.done ? '✓' : ''}</button><div class="row-body"><strong>${esc(task.title)}</strong>${task.due_on ? `<small>Até ${esc(formatDate(task.due_on))}</small>` : ''}</div>${actionButtons('tasks', task.id)}</article>`;
+  const due = relativeDue(task.due_on);
+  const late = !task.done && task.due_on && task.due_on < today();
+  return `<article class="list-row ${task.done ? 'is-done' : ''}"><button class="tick ${task.done ? 'checked' : ''}" type="button" data-toggle="tasks" data-id="${task.id}" aria-pressed="${task.done}" aria-label="${task.done ? 'Reabrir' : 'Concluir'} ${esc(task.title)}">${icon('check', 14)}</button>${editBody('tasks', task.id, `<strong>${esc(task.title)}</strong>${due ? `<small class="${late ? 'late' : ''}">${esc(due)}</small>` : ''}`)}</article>`;
 }
 function routineRow(item) {
   const done = data.routineDays[`${today()}:${item.id}`] === true;
-  return `<article class="list-row ${done ? 'is-done' : ''}"><button class="tick ${done ? 'checked' : ''}" data-toggle="routines" data-id="${item.id}" aria-label="${done ? 'Desfazer' : 'Marcar'} ${esc(item.title)}">${done ? '✓' : ''}</button><div class="row-body"><strong>${esc(item.title)}</strong><small>${esc(item.time || 'Todos os dias')}</small></div>${actionButtons('routines', item.id)}</article>`;
+  return `<article class="list-row ${done ? 'is-done' : ''}"><button class="tick ${done ? 'checked' : ''}" type="button" data-toggle="routines" data-id="${item.id}" aria-pressed="${done}" aria-label="${done ? 'Desfazer' : 'Marcar'} ${esc(item.title)}">${icon('check', 14)}</button>${editBody('routines', item.id, `<strong>${esc(item.title)}</strong><small>${esc(item.time || 'Todos os dias')}</small>`)}</article>`;
 }
-function billRow(bill) {
-  const displayed = billForMonth(bill);
+function billRow(bill, selected = month()) {
+  const displayed = billForMonth(bill, selected);
   if (!displayed) return '';
-  const paymentKey = `${month()}:${bill.id}`;
-  const paid = data.billPayments[paymentKey] === true;
-  return `<article class="list-row ${paid ? 'is-done' : ''}"><button class="tick ${paid ? 'checked' : ''}" data-toggle="bills" data-id="${bill.id}" aria-label="Marcar pagamento">${paid ? '✓' : ''}</button><div class="row-body"><strong>${esc(bill.title)}</strong><small>Vence ${esc(formatDate(displayed.due_on))}${bill.repeat ? ' · Mensal' : ''}</small></div><span class="row-money">${money(bill.amount_cents)}</span>${actionButtons('bills', bill.id)}</article>`;
+  const paid = data.billPayments[`${selected}:${bill.id}`] === true;
+  const late = !paid && displayed.due_on < today();
+  return `<article class="list-row ${paid ? 'is-done' : ''}"><button class="tick ${paid ? 'checked' : ''}" type="button" data-toggle="bills" data-id="${bill.id}" data-month="${selected}" aria-pressed="${paid}" aria-label="${paid ? 'Marcar como não paga' : 'Marcar como paga'}: ${esc(bill.title)}">${icon('check', 14)}</button>${editBody('bills', bill.id, `<strong>${esc(bill.title)}</strong><small class="${late ? 'late' : ''}">${paid ? 'Paga' : late ? 'Atrasada' : 'Vence'} · ${esc(shortDate(displayed.due_on))}${bill.repeat ? ' · Mensal' : ''}</small>`)}<span class="row-money">${money(bill.amount_cents)}</span></article>`;
 }
-function formatDate(date) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return date || '';
-  const [year, m, day] = date.split('-');
-  return `${day}/${m}/${year}`;
+function transactionRow(item) {
+  const meta = categoryMeta(item.type, item.category);
+  const income = item.type === 'income';
+  return `<button class="list-row transaction row-hit" type="button" data-edit="transactions" data-id="${item.id}">${categoryTile(meta)}<span class="row-body"><strong>${esc(item.title)}</strong><small>${esc(meta.name)} · ${esc(shortDate(item.occurred_on))}</small></span><span class="row-money ${income ? 'positive' : ''}">${income ? '+' : '−'}${money(item.amount_cents)}</span><span class="sr-only">, editar</span></button>`;
 }
+
+// ───────────── Telas ─────────────
 function renderHome() {
   const finished = data.tasks.filter(item => item.done).length;
   const routineDone = data.routines.filter(item => data.routineDays[`${today()}:${item.id}`]).length;
-  const balance = totals(data);
+  const summary = monthSummary(data);
   const pending = data.tasks.filter(item => !item.done);
   const unpaid = data.bills.filter(item => billForMonth(item) && !data.billPayments[`${month()}:${item.id}`]);
-  return `<div class="home-top"><span class="eyebrow">${new Intl.DateTimeFormat('pt-BR',{weekday:'long', day:'numeric', month:'long'}).format(new Date()).toUpperCase()}</span><h1>Seu dia, <em>no ritmo.</em></h1><p>Um lugar para organizar o que importa.</p></div>
-    <div class="metric-grid"><div class="metric primary-metric"><span>Tarefas concluídas</span><strong>${finished}<small> / ${data.tasks.length}</small></strong><div class="progress"><i style="width:${data.tasks.length ? 100 * finished / data.tasks.length : 0}%"></i></div></div>
-    <div class="metric"><span>Rotina de hoje</span><strong>${routineDone}<small> / ${data.routines.length}</small></strong><p>${data.routines.length - routineDone} pendentes</p></div></div>
-    <button class="balance-card" data-nav="finance"><span>${icon('wallet', 19)} Saldo do mês</span><strong>${money(balance.income - balance.expense)}</strong><small>Receitas ${money(balance.income)} · Despesas ${money(balance.expense)}</small>${icon('chevron')}</button>
-    ${section('Prioridades', pending.length ? pending.slice(0, 4).map(taskRow).join('') : empty('Tudo em dia', 'Adicione uma tarefa para começar.'), `<button class="text-button" data-nav="tasks">Ver todas ${icon('chevron', 14)}</button>`)}
-    ${section('Contas deste mês', unpaid.length ? unpaid.slice(0, 3).map(billRow).join('') : empty('Sem contas pendentes', 'Seus pagamentos estão em dia.'), `<button class="text-button" data-nav="finance">Finanças ${icon('chevron', 14)}</button>`)}`;
+  const dateLine = new Intl.DateTimeFormat('pt-BR', {weekday:'long', day:'numeric', month:'long'}).format(new Date());
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  const taskPercent = percentOf(finished, data.tasks.length);
+  const routinePercent = percentOf(routineDone, data.routines.length);
+  const topCategory = summary.categories[0];
+  return `${largeTitle('Hoje', `${greeting} · ${dateLine}`)}
+    <p class="lede">Seu dia, num lugar só.</p>
+    <div class="summary-grid">
+      <button class="summary-card" type="button" data-nav="tasks">${ring(taskPercent, 'orange', `${taskPercent}% das tarefas concluídas`)}<span class="summary-text"><span class="summary-label">Tarefas</span><strong>${finished}<small> de ${data.tasks.length}</small></strong></span></button>
+      <button class="summary-card" type="button" data-nav="routine">${ring(routinePercent, 'teal', `${routinePercent}% da rotina feita hoje`)}<span class="summary-text"><span class="summary-label">Rotina</span><strong>${routineDone}<small> de ${data.routines.length}</small></strong></span></button>
+    </div>
+    <button class="balance-card" type="button" data-nav="finance">
+      <span class="balance-top">${tile('wallet', 'green')}<span>Resultado de ${esc(monthName(month(), false).toLowerCase())}</span><span class="row-chevron">${icon('chevron', 16)}</span></span>
+      <strong class="balance-value ${summary.net < 0 ? 'negative' : ''}">${money(summary.net)}</strong>
+      <span class="balance-split"><span><i class="dot income"></i>Entrou ${money(summary.income)}</span><span><i class="dot expense"></i>Saiu ${money(summary.expense)}</span></span>
+      ${topCategory ? `<span class="balance-note">${categoryTile(topCategory, 'sm')}Maior gasto: ${esc(topCategory.name)} · ${money(topCategory.amount_cents)}</span>` : ''}
+    </button>
+    ${group('Prioridades', pending.length ? pending.slice(0, 4).map(taskRow).join('') : empty('checklist', 'orange', 'Tudo em dia', 'Adicione uma tarefa para começar.'), `<button class="text-button" type="button" data-nav="tasks">Ver todas</button>`)}
+    ${data.routines.length ? group('Rotina de hoje', data.routines.slice(0, 4).map(routineRow).join(''), `<button class="text-button" type="button" data-nav="routine">Abrir</button>`) : ''}
+    ${group('Contas deste mês', unpaid.length ? unpaid.slice(0, 3).map(bill => billRow(bill)).join('') : empty('receipt', 'green', 'Sem contas pendentes', 'Seus pagamentos estão em dia.'), `<button class="text-button" type="button" data-nav="finance">Finanças</button>`)}`;
 }
 function renderTasks() {
   const active = data.tasks.filter(item => !item.done);
   const done = data.tasks.filter(item => item.done);
-  return heading('ORGANIZAÇÃO', 'Tarefas', `${active.length} pendente${active.length === 1 ? '' : 's'}`, buttonAdd('tasks','Nova')) +
-    section('A fazer', active.length ? active.map(taskRow).join('') : empty('Lista limpa', 'Nenhuma tarefa pendente.')) +
-    (done.length ? section('Concluídas', done.map(taskRow).join('')) : '');
+  return largeTitle('Tarefas', `${active.length} pendente${active.length === 1 ? '' : 's'}`, addButton('tasks', 'Nova')) +
+    group('A fazer', active.length ? active.map(taskRow).join('') : empty('checklist', 'orange', 'Lista limpa', 'Nenhuma tarefa pendente.')) +
+    (done.length ? group('Concluídas', done.map(taskRow).join('')) : '');
 }
 function renderRoutine() {
   const complete = data.routines.filter(item => data.routineDays[`${today()}:${item.id}`]).length;
-  return heading('CONSISTÊNCIA', 'Rotina', `${complete} de ${data.routines.length} hábitos hoje`, buttonAdd('routines','Adicionar')) +
-    `<div class="note-box">A rotina reinicia a cada dia. Seu histórico fica salvo no aparelho.</div>` +
-    section('Para hoje', data.routines.length ? data.routines.map(routineRow).join('') : empty('Comece pequeno', 'Adicione um hábito para repetir diariamente.'));
+  const percent = percentOf(complete, data.routines.length);
+  return largeTitle('Rotina', `${complete} de ${data.routines.length} hábitos hoje`, addButton('routines', 'Adicionar')) +
+    (data.routines.length ? `<div class="progress-card">${ring(percent, 'teal', `${percent}% da rotina de hoje`)}<div><strong>${percent}% do dia</strong><p>A rotina recomeça todo dia. O histórico fica salvo no aparelho.</p></div></div>` : '') +
+    group('Para hoje', data.routines.length ? data.routines.map(routineRow).join('') : empty('repeat', 'teal', 'Comece pequeno', 'Adicione um hábito para repetir todos os dias.'));
 }
 function renderFinance() {
-  const result = totals(data);
-  return heading('CONTROLE', 'Finanças', new Intl.DateTimeFormat('pt-BR',{month:'long', year:'numeric'}).format(new Date()), buttonAdd('transactions','Lançamento')) +
-    `<div class="finance-summary"><div><span>Entradas</span><strong class="positive">${money(result.income)}</strong></div><div><span>Saídas</span><strong>${money(result.expense)}</strong></div><div class="finance-net"><span>Saldo do mês</span><strong>${money(result.income-result.expense)}</strong></div></div>` +
-    section('Contas a pagar', data.bills.map(billRow).filter(Boolean).join('') || empty('Nenhuma conta', 'Cadastre uma conta avulsa ou mensal.'), buttonAdd('bills','Nova conta')) +
-    section('Movimentações', data.transactions.length ? data.transactions.slice(0, 60).map(item => `<article class="list-row"><span class="transaction-icon ${item.type}">${item.type === 'income' ? '↙' : '↗'}</span><div class="row-body"><strong>${esc(item.title)}</strong><small>${esc(formatDate(item.occurred_on))}</small></div><span class="row-money ${item.type === 'income' ? 'positive' : ''}">${item.type === 'income' ? '+' : '−'}${money(item.amount_cents)}</span>${actionButtons('transactions', item.id)}</article>`).join('') : empty('Sem lançamentos', 'Registre entradas e saídas manualmente.'));
+  const summary = monthSummary(data, financeMonth);
+  const history = monthHistory(data, financeMonth, 6);
+  const isCurrent = financeMonth === month();
+  const monthTransactions = data.transactions.filter(item => item.occurred_on.slice(0, 7) === financeMonth)
+    .sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.id - a.id);
+  const bills = data.bills.map(bill => billRow(bill, financeMonth)).filter(Boolean);
+  const owed = data.bills.filter(bill => billForMonth(bill, financeMonth) && !data.billPayments[`${financeMonth}:${bill.id}`])
+    .reduce((sum, bill) => sum + bill.amount_cents, 0);
+  const switcher = `<div class="month-switch" role="group" aria-label="Escolher mês"><button class="round-button" type="button" data-month-step="-1" aria-label="Mês anterior">${icon('chevronLeft', 18)}</button><span class="month-label" aria-live="polite">${esc(monthName(financeMonth))}</span><button class="round-button" type="button" data-month-step="1" aria-label="Próximo mês">${icon('chevron', 18)}</button></div>`;
+  const savings = summary.income ? Math.round(summary.net / summary.income * 100) : null;
+  const caption = savings === null ? (summary.expense ? 'Nenhuma entrada registrada neste mês.' : 'Nenhum lançamento neste mês.')
+    : summary.net >= 0 ? `Você guardou ${savings}% do que entrou.` : 'Você gastou mais do que entrou.';
+  const overview = `<section class="money-hero">
+      <span class="money-label">Resultado do mês</span>
+      <strong class="money-value ${summary.net < 0 ? 'negative' : ''}">${money(summary.net)}</strong>
+      <span class="money-caption">${esc(caption)}</span>
+      <div class="flow-grid">
+        <div class="flow">${tile('income', 'green')}<span class="flow-label">Entrou</span><strong>${money(summary.income)}</strong>${trend(summary.incomeChange, true, summary.previousMonth)}</div>
+        <div class="flow">${tile('expense', 'orange')}<span class="flow-label">Saiu</span><strong>${money(summary.expense)}</strong>${trend(summary.expenseChange, false, summary.previousMonth)}</div>
+      </div>
+    </section>`;
+  const where = summary.categories.length
+    ? `<div class="donut-block">${donut(summary.categories, compactMoney(summary.expense), 'em gastos')}<ul class="legend">${summary.categories.slice(0, 5).map(item => `<li><i class="swatch tone-${toneClass(item.tone)}"></i><span>${esc(item.name)}</span><b>${pct(item.percent)}%</b></li>`).join('')}</ul></div>` +
+      summary.categories.map(item => `<article class="list-row category-row">${categoryTile(item)}<div class="row-body"><span class="category-line"><strong>${esc(item.name)}</strong><span class="row-money">${money(item.amount_cents)}</span></span>${bar(item.percent, item.tone, `${pct(item.percent)}% dos gastos`)}<small>${item.count} ${item.count === 1 ? 'lançamento' : 'lançamentos'} · ${pct(item.percent)}% dos gastos</small></div></article>`).join('')
+    : empty('pie', 'indigo', 'Nenhum gasto neste mês', 'Registre uma despesa para ver para onde vai o dinheiro.');
+  const sources = summary.incomeSources.map(item => `<article class="list-row category-row">${categoryTile(item)}<div class="row-body"><span class="category-line"><strong>${esc(item.name)}</strong><span class="row-money positive">+${money(item.amount_cents)}</span></span><small>${item.count} ${item.count === 1 ? 'entrada' : 'entradas'} · ${pct(item.percent)}% do que entrou</small></div></article>`).join('');
+  const historyBlock = history.some(entry => entry.income || entry.expense)
+    ? `<div class="chart-card">${historyChart(history)}<div class="chart-key"><span><i class="dot income"></i>Entradas</span><span><i class="dot expense"></i>Saídas</span></div></div>` : '';
+  const monthWord = monthName(financeMonth, false).toLowerCase();
+  return largeTitle('Finanças', '', addButton('transactions', 'Lançamento')) + switcher + overview +
+    group('Para onde foi o dinheiro', where) +
+    (sources ? group('De onde veio', sources) : '') +
+    (historyBlock ? group('Últimos 6 meses', historyBlock) : '') +
+    group('Contas a pagar', bills.join('') || empty('receipt', 'green', 'Nenhuma conta', 'Cadastre uma conta avulsa ou mensal.'), addButton('bills', 'Nova conta'), owed ? `Falta pagar ${esc(money(owed))} em ${esc(monthWord)}.` : '') +
+    group(isCurrent ? 'Movimentações do mês' : `Movimentações de ${monthWord}`,
+      monthTransactions.length ? monthTransactions.slice(0, 80).map(transactionRow).join('') : empty('wallet', 'green', 'Sem lançamentos', 'Registre entradas e saídas manualmente.'));
 }
 function renderMore() {
-  const links = [['jobs','Vagas','Acompanhe candidaturas','briefcase'], ['spaces','Espaços','Notas e listas pessoais','book'], ['shortcuts','Atalhos','Seus links num lugar','link'], ['settings','Configurações','Tema, backup e dados','settings']];
-  return heading('CENTRAL', 'Mais', 'Tudo conectado ao seu dia.') + `<div class="feature-grid">${links.map(([id,label,description,glyph]) => `<button class="feature" data-nav="${id}"><span class="feature-icon">${icon(glyph,25)}</span><strong>${label}</strong><small>${description}</small><span class="feature-chevron">${icon('chevron')}</span></button>`).join('')}</div><div class="note-box">Os dados do Kito Mobile são armazenados neste aparelho. Serviços integrados ao PC requerem a versão desktop.</div>`;
+  const links = [['jobs','Vagas','Acompanhe candidaturas','briefcase','indigo', data.jobs.length], ['spaces','Espaços','Notas e listas pessoais','folder','purple', data.spaces.length], ['shortcuts','Atalhos','Seus links num lugar','link','pink', data.shortcuts.length], ['settings','Configurações','Aparência, backup e dados','gear','gray', '']];
+  return largeTitle('Mais') + group('', links.map(([id,label,description,glyph,tone,count]) => `<button class="list-row nav-row" type="button" data-nav="${id}">${tile(glyph, tone)}<span class="row-body"><strong>${label}</strong><small>${description}</small></span>${count !== '' ? `<span class="row-count">${count}</span>` : ''}<span class="row-chevron">${icon('chevron', 16)}</span></button>`).join('')) +
+    `<p class="footnote">Os dados do Kito Mobile ficam neste aparelho. Integrações com Gmail, bancos e o computador estão na versão para Windows.</p>`;
+}
+// Mesmos rótulos e tons dos .status-* do desktop quando o conceito coincide.
+const jobStatus = {saved:['Para revisar','blue'], applied:['Candidatura enviada','green'], interview:['Entrevista','orange'], accepted:['Aprovada','indigo'], rejected:['Encerrada','gray']};
+const scoreTone = score => score >= 80 ? 'green' : score >= 60 ? 'accent' : 'gray';
+function scoreRing(score) {
+  const radius = 11, circumference = 2 * Math.PI * radius;
+  const filled = Math.max(0, Math.min(100, score)) / 100 * circumference;
+  return `<span class="score"><svg class="ring score-ring tone-${toneClass(scoreTone(score))}" width="28" height="28" viewBox="0 0 28 28" role="img" aria-label="Aderência ${score} de 100"><circle class="ring-track" cx="14" cy="14" r="${radius}" fill="none" stroke-width="3.5"/><circle class="ring-value" cx="14" cy="14" r="${radius}" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${filled.toFixed(2)} ${circumference.toFixed(2)}" transform="rotate(-90 14 14)"/></svg><b>${score}</b></span>`;
 }
 function renderJobs() {
-  const statuses = {saved:'Salva', applied:'Candidatura enviada', interview:'Entrevista', accepted:'Aprovada', rejected:'Encerrada'};
-  return heading('CARREIRA', 'Vagas', `${data.jobs.length} oportunidades acompanhadas`, buttonAdd('jobs','Nova vaga')) +
-    section('Suas oportunidades', data.jobs.length ? data.jobs.map(item => `<article class="list-row jobs-row"><span class="transaction-icon">${icon('briefcase')}</span><div class="row-body"><strong>${esc(item.title)}</strong><small>${esc(item.company || 'Empresa não informada')}</small><span class="pill">${statuses[item.status] || statuses.saved}</span></div><div class="job-tools">${item.url ? `<button class="icon-button" data-open="${esc(item.url)}" aria-label="Abrir vaga">${icon('external',17)}</button>` : ''}${actionButtons('jobs',item.id)}</div></article>`).join('') : empty('Sua busca começa aqui', 'Adicione vagas e acompanhe as candidaturas.'));
+  const counts = JOB_STATUSES.map(status => [status, data.jobs.filter(item => item.status === status).length]).filter(([, count]) => count);
+  return largeTitle('Vagas', `${data.jobs.length} ${data.jobs.length === 1 ? 'oportunidade acompanhada' : 'oportunidades acompanhadas'}`, addButton('jobs', 'Nova vaga')) +
+    (counts.length ? `<div class="status-strip">${counts.map(([status, count]) => `<span class="status-chip tone-${jobStatus[status][1]}"><b>${count}</b>${esc(jobStatus[status][0])}</span>`).join('')}</div>` : '') +
+    group('Suas oportunidades', data.jobs.length ? data.jobs.map(item => {
+      const [label, tone] = jobStatus[item.status] || jobStatus.saved;
+      return `<article class="list-row job-row">${tile('briefcase', 'indigo')}<div class="row-body"><strong>${esc(item.title)}</strong><small>${esc(item.company || 'Empresa não informada')}</small>${item.match_reason ? `<small class="job-reason">${esc(item.match_reason)}</small>` : ''}<span class="job-meta"><span class="status-pill tone-${tone}">${esc(label)}</span>${Number.isInteger(item.match_score) ? scoreRing(item.match_score) : ''}</span></div><div class="row-actions">${item.url ? `<button class="row-icon" type="button" data-open="${esc(item.url)}" aria-label="Abrir vaga ${esc(item.title)}">${icon('external', 17)}</button>` : ''}<button class="row-icon" type="button" data-edit="jobs" data-id="${item.id}" aria-label="Editar ${esc(item.title)}">${icon('pencil', 17)}</button></div></article>`;
+    }).join('') : empty('briefcase', 'indigo', 'Sua busca começa aqui', 'Adicione vagas e acompanhe cada candidatura.'));
 }
 function renderSpaces() {
-  return heading('SEU LUGAR', 'Espaços', 'Anotações e listas que ficam com você.', buttonAdd('spaces','Criar espaço')) +
-    `<div class="spaces-grid">${data.spaces.map(space => `<article class="space-card"><div class="space-top"><span>${icon('book',23)}</span>${actionButtons('spaces',space.id)}</div><h2>${esc(space.title)}</h2>${space.note ? `<p>${esc(space.note)}</p>` : ''}
-      ${(space.items || []).map((entry,index) => `<label class="space-check"><input type="checkbox" data-space-check="${space.id}" data-index="${index}" ${entry.done ? 'checked' : ''}><span>${esc(entry.text)}</span></label>`).join('')}
-      ${(space.links || []).map(link => `<button class="space-link" data-open="${esc(link.url)}">${icon('external',14)} ${esc(link.title)}</button>`).join('')}</article>`).join('')}</div>` + (!data.spaces.length ? empty('Seu primeiro espaço', 'Guarde uma nota, um checklist e links importantes.') : '');
+  return largeTitle('Espaços', 'Anotações e listas que ficam com você.', addButton('spaces', 'Criar')) +
+    (data.spaces.length ? `<div class="spaces">${data.spaces.map(space => {
+      const items = space.items || [];
+      const done = items.filter(item => item.done).length;
+      return `<article class="space-card"><div class="space-top">${tile('folder', 'purple')}<div class="space-title"><h2>${esc(space.title)}</h2>${items.length ? `<small>${done} de ${items.length} concluídos</small>` : ''}</div><button class="row-icon" type="button" data-edit="spaces" data-id="${space.id}" aria-label="Editar ${esc(space.title)}">${icon('pencil', 17)}</button></div>${space.note ? `<p class="space-note">${esc(space.note)}</p>` : ''}${items.length ? `<div class="space-list">${items.map((entry, index) => `<label class="space-check"><input type="checkbox" data-space-check="${space.id}" data-index="${index}" ${entry.done ? 'checked' : ''}><span class="check-ui" aria-hidden="true">${icon('check', 12)}</span><span class="check-text">${esc(entry.text)}</span></label>`).join('')}</div>` : ''}${(space.links || []).map(link => `<button class="space-link" type="button" data-open="${esc(link.url)}">${icon('link', 15)}<span>${esc(link.title)}</span>${icon('external', 14)}</button>`).join('')}</article>`;
+    }).join('')}</div>` : group('', empty('folder', 'purple', 'Seu primeiro espaço', 'Guarde uma nota, um checklist e links importantes.')));
 }
 function renderShortcuts() {
-  return heading('ACESSO RÁPIDO', 'Atalhos', 'Sites e ferramentas favoritas.', buttonAdd('shortcuts','Novo atalho')) +
-    section('Seus links', data.shortcuts.length ? data.shortcuts.map(item => `<article class="list-row"><span class="transaction-icon">${icon('link')}</span><button class="row-body row-link" data-open="${esc(item.url)}"><strong>${esc(item.title)}</strong><small>${esc(item.url)}</small></button>${actionButtons('shortcuts',item.id)}</article>`).join('') : empty('Adicione um link', 'Acesse seus favoritos pelo Kito.'));
+  const host = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
+  return largeTitle('Atalhos', 'Sites e ferramentas favoritas.', addButton('shortcuts', 'Novo')) +
+    group('Seus links', data.shortcuts.length ? data.shortcuts.map(item => `<article class="list-row">${tile('link', 'pink')}<button class="row-body row-link" type="button" data-open="${esc(item.url)}"><strong>${esc(item.title)}</strong><small>${esc(host(item.url))}</small></button><button class="row-icon" type="button" data-edit="shortcuts" data-id="${item.id}" aria-label="Editar ${esc(item.title)}">${icon('pencil', 17)}</button></article>`).join('') : empty('link', 'pink', 'Adicione um link', 'Acesse seus favoritos pelo Kito.'));
 }
 function renderSettings() {
-  const themes = [['original','Original'],['midnight','Midnight'],['graphite','Graphite'],['light','Light']];
-  return heading('PERSONALIZAÇÃO', 'Configurações', 'Seu Kito, do seu jeito.') +
-    section('Aparência', `<div class="theme-grid">${themes.map(([id,label]) => `<button data-theme="${id}" class="theme-choice ${data.settings.theme === id ? 'selected' : ''}"><span class="theme-preview ${id}"><i></i><b></b></span><strong>${label}</strong><small>${data.settings.theme === id ? 'Selecionado' : 'Usar tema'}</small></button>`).join('')}</div>`) +
-    section('Seus dados', `<div class="settings-actions"><button class="settings-row" data-action="export">${icon('file')}<span><strong>Exportar backup</strong><small>Salve uma cópia dos seus dados em JSON</small></span>${icon('chevron',18)}</button><button class="settings-row" data-action="import">${icon('arrow')}<span><strong>Importar backup</strong><small>Restaure seus dados de um arquivo do Kito Mobile</small></span>${icon('chevron',18)}</button></div>`) +
-    `<p class="settings-foot">Kito Mobile v1.0.0 · Os dados são locais e independentes da versão Windows.</p>`;
+  const appearances = [['auto','Automático'],['light','Claro'],['dark','Escuro']];
+  const accents = [['kito','Kito'],['blue','Azul'],['purple','Roxo'],['orange','Laranja'],['graphite','Grafite']];
+  return largeTitle('Configurações') +
+    group('Aparência', `<div class="setting-block"><div class="segmented" role="radiogroup" aria-label="Aparência">${appearances.map(([id,label]) => `<button type="button" role="radio" aria-checked="${data.settings.appearance === id}" data-appearance="${id}" class="${data.settings.appearance === id ? 'selected' : ''}">${label}</button>`).join('')}</div></div><div class="setting-block"><span class="setting-label">Cor de destaque</span><div class="swatches" role="radiogroup" aria-label="Cor de destaque">${accents.map(([id,label]) => `<button type="button" role="radio" aria-checked="${data.settings.accent === id}" data-accent="${id}" class="swatch-button accent-${id} ${data.settings.accent === id ? 'selected' : ''}"><span class="swatch-dot" aria-hidden="true">${icon('check', 14)}</span><small>${label}</small></button>`).join('')}</div></div>`,
+      '', 'Automático acompanha o modo claro ou escuro do aparelho.') +
+    group('Seus dados', `<button class="list-row nav-row" type="button" data-action="export">${tile('download', 'blue')}<span class="row-body"><strong>Exportar backup</strong><small>Salve uma cópia dos seus dados em JSON</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button><button class="list-row nav-row" type="button" data-action="import">${tile('upload', 'green')}<span class="row-body"><strong>Importar backup</strong><small>Restaure um arquivo do Kito Mobile</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button>`) +
+    `<p class="footnote">Kito Mobile 1.1 · Os dados ficam neste aparelho e são independentes da versão para Windows.</p>`;
 }
+
 function render() {
-  document.documentElement.dataset.theme = data.settings.theme;
+  applyAppearance();
   const view = {home:renderHome, tasks:renderTasks, routine:renderRoutine, finance:renderFinance,
     more:renderMore, jobs:renderJobs, spaces:renderSpaces, shortcuts:renderShortcuts, settings:renderSettings};
   main.innerHTML = (view[page] || renderHome)();
   const activeTab = navigation.some(([key]) => key === page) ? page : 'more';
-  tabs.innerHTML = navigation.map(([key,label,glyph]) => `<button class="tab ${activeTab === key ? 'active' : ''}" data-nav="${key}" ${activeTab === key ? 'aria-current="page"' : ''}>${icon(glyph,22)}<span>${label}</span></button>`).join('');
-  document.querySelector('.header-tag').textContent = pages[page] === 'Hoje' ? 'SEU DIA, NUM LUGAR SÓ.' : pages[page].toUpperCase();
+  tabs.innerHTML = navigation.map(([key,label,glyph]) => `<button class="tab ${activeTab === key ? 'active' : ''}" type="button" data-nav="${key}" ${activeTab === key ? 'aria-current="page"' : ''}>${icon(glyph, 24)}<span>${label}</span></button>`).join('');
+  headerTitle.textContent = pages[page] || 'Kito';
+  observeTitle();
 }
 
+// O título compacto aparece no cabeçalho quando o título grande sai da tela (padrão iOS).
+let titleObserver;
+function observeTitle() {
+  titleObserver?.disconnect();
+  const title = main.querySelector('.large-title');
+  if (!title || !('IntersectionObserver' in window)) { header.classList.remove('scrolled'); return; }
+  titleObserver = new IntersectionObserver(([entry]) => header.classList.toggle('scrolled', !entry.isIntersecting), {rootMargin: '-60px 0px 0px 0px'});
+  titleObserver.observe(title);
+}
+
+// ───────────── Editor (sheet) ─────────────
 const field = (name, label, type = 'text', value = '', extra = '') => `<label class="field"><span>${label}</span><input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
 const select = (name, label, options, selected) => `<label class="field"><span>${label}</span><select name="${name}">${options.map(([value,title]) => `<option value="${value}" ${selected === value ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`;
+function categoryPicker(type, selected) {
+  const list = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const chosen = list.some(item => item.name === selected) ? selected : DEFAULT_CATEGORY[type];
+  return `<fieldset class="category-picker" id="category-picker"><legend>Categoria</legend><div class="category-grid">${list.map(item => `<label class="category-option"><input type="radio" name="category" value="${esc(item.name)}" ${item.name === chosen ? 'checked' : ''}>${categoryTile(item)}<span>${esc(item.name)}</span></label>`).join('')}</div></fieldset>`;
+}
+function typeSwitch(selected) {
+  return `<div class="segmented type-switch" role="radiogroup" aria-label="Tipo de lançamento"><label class="${selected === 'expense' ? 'selected' : ''}"><input type="radio" name="type" value="expense" ${selected === 'expense' ? 'checked' : ''}>Despesa</label><label class="${selected === 'income' ? 'selected' : ''}"><input type="radio" name="type" value="income" ${selected === 'income' ? 'checked' : ''}>Entrada</label></div>`;
+}
 function editorFields(kind, current) {
   const value = (key, fallback = '') => current?.[key] ?? fallback;
-  const title = field('title', 'Nome', 'text', value('title'), 'required maxlength="100"');
+  const name = label => field('title', label, 'text', value('title'), 'required maxlength="100" autocomplete="off"');
+  const amount = field('amount', 'Valor (R$)', 'text', current ? (current.amount_cents / 100).toFixed(2).replace('.', ',') : '', 'required inputmode="decimal" placeholder="0,00" autocomplete="off"');
   switch (kind) {
-    case 'tasks': return title + field('due_on','Prazo (opcional)','date',value('due_on'));
-    case 'routines': return title + field('time','Horário (opcional)','time',value('time'));
-    case 'transactions': return title + field('amount','Valor (R$)','text',current ? (current.amount_cents / 100).toFixed(2).replace('.',',') : '', 'required inputmode="decimal" placeholder="0,00"') + select('type','Tipo',[['expense','Despesa'],['income','Receita']],value('type','expense')) + field('occurred_on','Data','date',value('occurred_on',today()),'required');
-    case 'bills': return title + field('amount','Valor (R$)','text',current ? (current.amount_cents / 100).toFixed(2).replace('.',',') : '', 'required inputmode="decimal" placeholder="0,00"') + field('due_on','Vencimento','date',value('due_on',today()),'required') + `<label class="field check-field"><input name="repeat" type="checkbox" ${value('repeat',false) ? 'checked' : ''}><span>Repetir mensalmente</span></label>`;
-    case 'jobs': return title + field('company','Empresa','text',value('company'),'maxlength="100"') + field('url','Link da vaga (opcional)','url',value('url'),'placeholder="https://"') + select('status','Situação', [['saved','Salva'],['applied','Candidatura enviada'],['interview','Entrevista'],['accepted','Aprovada'],['rejected','Encerrada']],value('status','saved'));
-    case 'spaces': return title + `<label class="field"><span>Nota</span><textarea name="note" maxlength="4000" rows="5">${esc(value('note'))}</textarea></label><label class="field"><span>Checklist (um item por linha)</span><textarea name="items" rows="4" maxlength="3000" placeholder="Um item por linha">${esc((value('items',[])).map(item => item.text).join('\n'))}</textarea></label>` + field('link_title','Nome do link (opcional)','text',value('links',[])[0]?.title,'maxlength="100"') + field('link_url','URL do link (opcional)','url',value('links',[])[0]?.url,'placeholder="https://"');
-    case 'shortcuts': return title + field('url','URL','url',value('url'),'required placeholder="https://"');
-    default: return title;
+    case 'tasks': return `<div class="form-group">${name('Nome')}${field('due_on','Prazo','date',value('due_on'))}</div>`;
+    case 'routines': return `<div class="form-group">${name('Atividade')}${field('time','Horário','time',value('time'))}</div>`;
+    case 'transactions': {
+      const type = value('type', 'expense');
+      return `${typeSwitch(type)}<div class="form-group">${name('Descrição')}${amount}${field('occurred_on','Data','date',value('occurred_on', today()),'required')}</div>${categoryPicker(type, value('category'))}`;
+    }
+    case 'bills': return `<div class="form-group">${name('Conta')}${amount}${field('due_on','Vencimento','date',value('due_on',today()),'required')}<label class="field toggle-field"><span>Repetir todo mês</span><input name="repeat" type="checkbox" class="switch" ${value('repeat',false) ? 'checked' : ''}></label></div>`;
+    case 'jobs': return `<div class="form-group">${name('Cargo')}${field('company','Empresa','text',value('company'),'maxlength="100"')}${field('url','Link da vaga','url',value('url'),'placeholder="https://"')}${select('status','Situação', JOB_STATUSES.map(status => [status, jobStatus[status][0]]),value('status','saved'))}</div><div class="form-group">${field('match_score','Aderência (0–100)','number',value('match_score') ?? '','min="0" max="100" step="1" inputmode="numeric" placeholder="Opcional"')}${field('match_reason','Por que combina','text',value('match_reason'),'maxlength="200" placeholder="Opcional"')}</div>`;
+    case 'spaces': return `<div class="form-group">${name('Nome')}</div><div class="form-group"><label class="field stacked"><span>Nota</span><textarea name="note" maxlength="4000" rows="4">${esc(value('note'))}</textarea></label><label class="field stacked"><span>Checklist</span><textarea name="items" rows="4" maxlength="3000" placeholder="Um item por linha">${esc((value('items',[])).map(item => item.text).join('\n'))}</textarea></label></div><div class="form-group">${field('link_title','Nome do link','text',value('links',[])[0]?.title,'maxlength="100"')}${field('link_url','Endereço','url',value('links',[])[0]?.url,'placeholder="https://"')}</div>`;
+    case 'shortcuts': return `<div class="form-group">${name('Nome')}${field('url','Endereço','url',value('url'),'required placeholder="https://"')}</div>`;
+    default: return `<div class="form-group">${name('Nome')}</div>`;
   }
 }
 function openEditor(kind, id = null) {
   const existing = id === null ? null : data[kind].find(entry => entry.id === id);
   if (id !== null && !existing) return;
   draftEditor = {kind, id};
-  document.querySelector('#editor-title').textContent = existing ? `Editar ${pages[kind] || 'item'}` : 'Novo registro';
-  document.querySelector('#editor-fields').innerHTML = editorFields(kind, existing);
+  const noun = kindNames[kind] || 'item';
+  document.querySelector('#editor-title').textContent = existing ? `Editar ${noun}` : `Nov${kindGender[kind] || 'o'} ${noun}`;
+  editorFieldsBox.innerHTML = editorFields(kind, existing) + (existing ? `<button type="button" class="delete-button" data-remove="${kind}" data-id="${existing.id}">${icon('trash', 17)} Excluir ${esc(noun)}</button>` : '');
   editor.showModal();
-  editor.querySelector('input:not([type=checkbox])')?.focus();
+  editor.querySelector('input:not([type=checkbox]):not([type=radio])')?.focus();
 }
+const closeEditor = () => { if (editor.open) editor.close(); };
+editor.addEventListener('close', () => { draftEditor = null; editorFieldsBox.innerHTML = ''; });
+editor.addEventListener('click', event => { if (event.target === editor) closeEditor(); });
+editorFieldsBox.addEventListener('change', event => {
+  const input = event.target;
+  if (input.name === 'type' && input.type === 'radio') {
+    editorFieldsBox.querySelectorAll('.type-switch label').forEach(label => label.classList.toggle('selected', label.contains(input)));
+    const picker = editorFieldsBox.querySelector('#category-picker');
+    if (picker) picker.outerHTML = categoryPicker(input.value, '');
+  }
+});
 
 function editorValues(kind, formData, existing) {
   const title = String(formData.get('title') || '').trim();
@@ -210,9 +452,12 @@ function editorValues(kind, formData, existing) {
   if (['transactions','bills'].includes(kind)) {
     values.amount_cents = parseCents(formData.get('amount'));
     if (kind === 'transactions') {
-      values.type = String(formData.get('type'));
+      values.type = String(formData.get('type') || 'expense');
       values.occurred_on = String(formData.get('occurred_on'));
-      if (!['income','expense'].includes(values.type) || !values.occurred_on) throw Error('Dados da movimentação inválidos.');
+      if (!['income','expense'].includes(values.type) || !/^\d{4}-\d{2}-\d{2}$/.test(values.occurred_on)) throw Error('Dados da movimentação inválidos.');
+      const list = values.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+      const category = String(formData.get('category') || '');
+      values.category = list.some(item => item.name === category) ? category : DEFAULT_CATEGORY[values.type];
     } else {
       values.due_on = String(formData.get('due_on'));
       values.repeat = formData.has('repeat');
@@ -224,7 +469,14 @@ function editorValues(kind, formData, existing) {
     values.url = String(formData.get('url') || '').trim();
     if (values.url) values.url = safeUrl(values.url);
     values.status = String(formData.get('status'));
-    if (!['saved','applied','interview','accepted','rejected'].includes(values.status)) throw Error('Situação inválida.');
+    if (!JOB_STATUSES.includes(values.status)) throw Error('Situação inválida.');
+    const rawScore = String(formData.get('match_score') ?? '').trim();
+    if (rawScore) {
+      const score = Number(rawScore);
+      if (!Number.isInteger(score) || score < 0 || score > 100) throw Error('A aderência deve ser um número inteiro de 0 a 100.');
+      values.match_score = score;
+    } else values.match_score = null;
+    values.match_reason = String(formData.get('match_reason') || '').trim().slice(0, 200);
   }
   if (kind === 'spaces') {
     values.note = String(formData.get('note') || '').trim().slice(0,4000);
@@ -239,16 +491,17 @@ function editorValues(kind, formData, existing) {
   return values;
 }
 
-async function confirmAction(message) {
+async function confirmAction(message, actionLabel = 'Excluir') {
   document.querySelector('#confirm-text').textContent = message;
+  confirmDialog.querySelector('[data-confirm="yes"]').textContent = actionLabel;
   confirmDialog.showModal();
   return new Promise(resolve => {
     function answer(event) {
       const button = event.target.closest('[data-confirm]');
-      if (!button) return;
+      if (!button && event.target !== confirmDialog) return;
       cleanup();
       confirmDialog.close();
-      resolve(button.dataset.confirm === 'yes');
+      resolve(button?.dataset.confirm === 'yes');
     }
     function cancelled() {
       cleanup();
@@ -298,7 +551,7 @@ async function importData() {
     try {
       if (file.size > 5_000_000) throw Error('O backup excede 5 MB.');
       const imported = normalizeData(JSON.parse(await file.text()));
-      if (!await confirmAction('A importação substituirá os registros atuais deste aparelho. Deseja continuar?')) return;
+      if (!await confirmAction('A importação substitui os registros atuais deste aparelho.', 'Substituir dados')) return;
       const done = await mutate(() => { data = imported; });
       if (done) notify('Backup restaurado.');
     } catch (error) { notify(error.message || 'Não foi possível importar o arquivo.'); }
@@ -307,23 +560,37 @@ async function importData() {
 }
 function navigate(destination) {
   if (!pages[destination]) return;
+  const changed = destination !== page;
   page = destination;
   render();
-  main.scrollTo(0, 0);
-  window.scrollTo(0,0);
+  if (changed) {
+    main.classList.remove('page-enter');
+    void main.offsetWidth;
+    main.classList.add('page-enter');
+  }
+  window.scrollTo(0, 0);
 }
 document.addEventListener('click', async event => {
   const target = event.target.closest('button');
   if (!target) return;
-  if (target.dataset.close !== undefined) { editor.close(); draftEditor = null; return; }
+  if (target.dataset.close !== undefined) { closeEditor(); return; }
   if (target.dataset.nav) { navigate(target.dataset.nav); return; }
   if (target.dataset.add) { openEditor(target.dataset.add); return; }
   if (target.dataset.edit) { openEditor(target.dataset.edit, Number(target.dataset.id)); return; }
   if (target.dataset.open) { await openLink(target.dataset.open); return; }
-  if (target.dataset.theme) {
-    const selected = target.dataset.theme;
-    if (!['original','midnight','graphite','light'].includes(selected)) return;
-    await mutate(() => { data.settings.theme = selected; });
+  if (target.dataset.monthStep) {
+    financeMonth = shiftMonth(financeMonth, Number(target.dataset.monthStep) > 0 ? 1 : -1);
+    render();
+    return;
+  }
+  if (target.dataset.appearance) {
+    const selected = target.dataset.appearance;
+    if (APPEARANCES.includes(selected)) await mutate(() => { data.settings.appearance = selected; });
+    return;
+  }
+  if (target.dataset.accent) {
+    const selected = target.dataset.accent;
+    if (ACCENTS.includes(selected)) await mutate(() => { data.settings.accent = selected; });
     return;
   }
   if (target.dataset.action === 'export') { await exportData(); return; }
@@ -337,10 +604,11 @@ document.addEventListener('click', async event => {
         if (item) item.done = !item.done;
       } else if (type === 'routines') {
         const key = `${today()}:${id}`;
-        data.routineDays[key] = !data.routineDays[key];
+        if (data.routineDays[key]) delete data.routineDays[key]; else data.routineDays[key] = true;
       } else if (type === 'bills') {
-        const key = `${month()}:${id}`;
-        data.billPayments[key] = !data.billPayments[key];
+        const selected = /^\d{4}-\d{2}$/.test(target.dataset.month || '') ? target.dataset.month : month();
+        const key = `${selected}:${id}`;
+        if (data.billPayments[key]) delete data.billPayments[key]; else data.billPayments[key] = true;
       }
     });
     return;
@@ -349,7 +617,8 @@ document.addEventListener('click', async event => {
     const {remove:kind} = target.dataset;
     const id = Number(target.dataset.id);
     const item = data[kind]?.find(entry => entry.id === id);
-    if (!item || !await confirmAction(`Excluir “${item.title}”?`)) return;
+    closeEditor();
+    if (!item || !await confirmAction(`“${item.title}” será excluído deste aparelho.`)) return;
     if (await mutate(() => { data[kind] = data[kind].filter(entry => entry.id !== id); })) notify('Registro excluído.');
   }
 });
@@ -368,16 +637,18 @@ form.addEventListener('submit', async event => {
   if (!draftEditor) return;
   const {kind, id} = draftEditor;
   const item = id === null ? null : data[kind].find(entry => entry.id === id);
+  const submit = form.querySelector('[type=submit]');
   try {
     const values = editorValues(kind, new FormData(form), item);
-    form.querySelector('[type=submit]').disabled = true;
+    submit.disabled = true;
+    if (kind === 'transactions') financeMonth = values.occurred_on.slice(0, 7);
     const done = await mutate(() => {
       if (item) Object.assign(item, values);
       else newEntry(data, kind, values);
     });
-    if (done) { editor.close(); draftEditor = null; notify('Salvo com sucesso.'); }
+    if (done) { closeEditor(); notify('Salvo.'); }
   } catch (error) { notify(error.message || 'Verifique os campos.'); }
-  finally { form.querySelector('[type=submit]').disabled = false; }
+  finally { submit.disabled = false; }
 });
 
 async function start() {
@@ -390,21 +661,13 @@ async function start() {
     return;
   }
   render();
-  if (native) {
-    try {
-      if (Capacitor.getPlatform() === 'android') {
-        await StatusBar.setBackgroundColor({color: '#141615'});
-      }
-      await StatusBar.setStyle({style: Style.Dark});
-    } catch (error) { console.warn('Status bar', error); }
-    if (Capacitor.getPlatform() === 'android') {
-      App.addListener('backButton', () => {
-        if (editor.open) editor.close();
-        else if (confirmDialog.open) confirmDialog.close();
-        else if (page !== 'home') navigate(navigation.some(([key]) => key === page) ? 'home' : 'more');
-        else App.minimizeApp();
-      });
-    }
+  if (native && Capacitor.getPlatform() === 'android') {
+    App.addListener('backButton', () => {
+      if (editor.open) closeEditor();
+      else if (confirmDialog.open) confirmDialog.close();
+      else if (page !== 'home') navigate(navigation.some(([key]) => key === page) ? 'home' : 'more');
+      else App.minimizeApp();
+    });
   }
 }
 start();

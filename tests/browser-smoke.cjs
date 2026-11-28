@@ -19,6 +19,18 @@ function findPlaywright() {
   throw Error('Playwright não encontrado. Instale no cache com `npx playwright --version`.');
 }
 const delay = ms => new Promise(r => setTimeout(r, ms));
+// Resumo financeiro mínimo no formato de /api/finance/overview, derivado dos insights simulados.
+const overviewFrom = (ins, extra = {}) => ({
+  month: ins.month, previousMonth: '2026-10', nextMonth: '2026-12',
+  totals: { incomeCents: ins.incomeCents, expenseCents: ins.expenseCents, netCents: ins.netCents, movements: ins.importedThisMonth, savingsRate: null, bySource: {} },
+  comparison: { hasData: false }, averages: {},
+  categories: (ins.categories || []).map(c => ({ name: c.name, icon: 'food', tone: 'orange', amountCents: c.amountCents, percent: 100, count: 1 })),
+  incomeSources: [], topDestinations: [], daily: [], history: [], budgets: [],
+  bills: extra.bills || { bills: [], owedCents: 0, paidCents: 0 },
+  recurring: { items: ins.recurring || [], estimatedDueCents: ins.estimatedDueCents || 0, monthlyCents: (ins.recurring || []).reduce((sum, r) => sum + (r.estimatedCents || 0), 0) },
+  upcoming: { totalCents: (extra.bills?.owedCents || 0) + (ins.estimatedDueCents || 0), billsOwedCents: extra.bills?.owedCents || 0, recurringDueCents: ins.estimatedDueCents || 0 },
+  sources: { manual: {}, bank: { connected: true, stale: false }, possibleDuplicates: 0 }, catalog: { expense: [], income: [] }
+});
 
 async function main() {
   const { chromium } = findPlaywright();
@@ -29,9 +41,11 @@ async function main() {
     sock.listen(0, '127.0.0.1', () => { const p = sock.address().port; sock.close(() => resolvePort(p)); });
   });
   const base = `http://127.0.0.1:${port}`;
+  // Segredo de sessão enviado em todas as requisições, como faz o aplicativo Windows.
+  const session = require('node:crypto').randomBytes(32).toString('base64url');
   const server = spawn(process.execPath, ['server.mjs'], {
     cwd: root, windowsHide: true,
-    env: { ...process.env, VAGAS_DB_PATH: join(dir, 'test.sqlite'), VAGAS_PORT: String(port) }
+    env: { ...process.env, VAGAS_DB_PATH: join(dir, 'test.sqlite'), VAGAS_PORT: String(port), KITO_SESSION_TOKEN: session }
   });
   let logs = '';
   server.stdout.on('data', c => logs += c.toString());
@@ -40,13 +54,13 @@ async function main() {
   try {
     let ready = false;
     for (let i = 0; i < 200; i++) {
-      try { const response = await fetch(base); if (response.ok) { ready = true; break; } } catch {}
+      try { const response = await fetch(base, { headers: { 'x-kito-session': session } }); if (response.ok) { ready = true; break; } } catch {}
       if (server.exitCode !== null) throw Error('Servidor finalizou: ' + logs);
       await delay(150);
     }
     assert.ok(ready, 'Servidor indisponível: ' + logs);
     browser = await chromium.launch({ headless: true, executablePath: edge, args: ['--no-first-run'] });
-    const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const desktop = await browser.newContext({ extraHTTPHeaders: { 'x-kito-session': session }, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
     const page = await desktop.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -55,22 +69,23 @@ async function main() {
     await page.goto(base);
     await page.locator('.dashboard-intro').waitFor();
     await page.locator('a[data-view="settings"]').first().click();
-    await page.locator('[data-action="set-theme"][data-theme="midnight"]').click();
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'midnight');
-    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--accent').trim()), '#8fd6ff');
+    const cssVar = name => page.locator('html').evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name);
+    await page.locator('[data-action="set-theme"][data-theme="dark"]').click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    assert.equal(await cssVar('--bg'), '#161618');
     await page.reload();
-    await page.locator('[data-action="set-theme"][data-theme="midnight"]').waitFor();
-    assert.equal(await page.locator('[data-theme="midnight"]').count() > 0, true);
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'midnight', 'Tema deve persistir após reiniciar a página');
+    await page.locator('[data-action="set-theme"][data-theme="dark"]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark', 'Aparência deve persistir após reiniciar a página');
     await page.locator('[data-action="set-theme"][data-theme="light"]').click();
-    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--bg').trim()), '#f4f5f0');
-    await page.locator('[data-action="set-theme"][data-theme="graphite"]').click();
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'graphite');
-    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--accent').trim()), '#d4d9e0');
+    assert.equal(await cssVar('--bg'), '#f2f2f7');
+    await page.locator('[data-action="set-accent"][data-accent="blue"]').click();
+    assert.equal(await page.locator('html').getAttribute('data-accent'), 'blue');
+    assert.equal(await cssVar('--accent'), '#007aff');
     await page.reload();
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'graphite', 'Tema Grafite deve persistir após recarregar');
-    await page.locator('[data-action="set-theme"][data-theme="original"]').click();
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'original');
+    assert.equal(await page.locator('html').getAttribute('data-accent'), 'blue', 'Cor de destaque deve persistir após recarregar');
+    await page.locator('[data-action="set-accent"][data-accent="kito"]').click();
+    await page.locator('[data-action="set-theme"][data-theme="auto"]').click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'auto');
     await page.locator('a[data-view="overview"]').first().click();
     await page.locator('.dashboard-intro').waitFor();
     assert.equal(await page.locator('.review-panel [data-action="add-job"]').count(), 1,
@@ -99,9 +114,11 @@ async function main() {
     await page.locator('.job-table > .job-list-item').filter({hasText:'Designer de interfaces'}).waitFor();
     assert.equal(await page.locator('.job-table > .job-list-item').count(),1);
     assert.match(await page.locator('.job-table .job-added').innerText(), /Adicionada em \d{2}\/\d{2}\/\d{4} às \d{2}:\d{2}/);
+    await page.locator('.job-table details.row-menu > summary').click();
     await page.locator('.job-table [data-action="reject-job"]').click();
     await page.locator('.kito-confirm [data-confirm="accept"]').click();
     await page.locator('.job-table > .job-list-item .status-rejected').waitFor();
+    await page.locator('.job-table details.row-menu > summary').click();
     await page.locator('.job-table [data-action="delete-job"]').click();
     await page.locator('.kito-confirm [data-confirm="accept"]').click();
     await page.getByText('Nenhuma vaga encontrada').waitFor();
@@ -133,6 +150,7 @@ async function main() {
       }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(autoBank) });
     });
+    await autoPage.route('**/api/finance/overview**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(overviewFrom(autoBank.insights)) }));
     await autoPage.goto(base);
     await autoPage.waitForFunction(() => state.bankSyncError === 'Falha temporária simulada.');
     assert.equal(syncCalls, 1, 'Abrir o dashboard deve sincronizar bancos com dados antigos');
@@ -188,15 +206,19 @@ async function main() {
       ]
     };
     await page.route('**/api/banking**', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(mockBanking)}));
+    await page.route('**/api/finance/overview**', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(overviewFrom(mockBanking.insights,{bills:mockBanking.bills}))}));
     await page.evaluate(() => load());
-    assert.equal(await page.locator('.bank-monthly-stat').count(), 4);
-    assert.match(await page.locator('.bank-monthly-stat.owed strong').innerText(), /99,00/);
+    assert.match(await page.locator('.finance-result-value').innerText(), /125,00/);
+    assert.match(await page.locator('.bank-due-total').innerText(), /99,00/);
     assert.match(await page.locator('.bank-recurring-total').innerText(), /39,90/);
-    assert.equal(await page.locator('.bank-category-row').count(), 1);
+    assert.equal(await page.locator('.finance-category-row').count(), 1);
+    await page.locator('.finance-category-row').click();
+    assert.equal(await page.locator('.finance-category-row').getAttribute('aria-pressed'), 'true', 'Categoria tocada filtra os lançamentos');
+    await page.locator('.finance-category-row').click();
     assert.equal(await page.locator('.bank-fold[data-bank-section="connections"]').getAttribute('open'), null);
     await page.locator('.bank-fold[data-bank-section="connections"] summary').click();
     assert.notEqual(await page.locator('.bank-fold[data-bank-section="connections"]').getAttribute('open'), null);
-    await page.locator('.bank-fold[data-bank-section="movements"] summary').click();
+    // O extrato fica recolhido por padrão para a página não crescer demais.
     assert.equal(await page.locator('.bank-fold[data-bank-section="movements"]').getAttribute('open'), null);
     await page.locator('.bank-fold[data-bank-section="movements"] summary').click();
     assert.notEqual(await page.locator('.bank-fold[data-bank-section="movements"]').getAttribute('open'), null);
@@ -225,7 +247,7 @@ async function main() {
     await page.locator('[data-action="bank-direction"][data-direction="income"]').click();
     assert.equal(await page.locator('.bank-transaction').count(),1);
     assert.match(await page.locator('.bank-transaction').innerText(),/Pagamento teste/);
-    assert.equal(await page.locator('#bank-result-count').innerText(),'1 de 3 movimentações');
+    assert.equal(await page.locator('#bank-result-count').innerText(),'1 de 1 movimentação');
     await page.locator('[data-action="bank-direction"][data-direction="all"]').click();
     await page.locator('a[data-view="overview"]').first().click();
     assert.match(await page.locator('.finance-panel .finance-balance').innerText(),/125,00/);
@@ -239,6 +261,7 @@ async function main() {
     assert.equal(await page.locator('#bank-search').inputValue(),'');
     assert.equal(await page.locator('[data-action="bank-direction"][data-direction="all"]').getAttribute('aria-pressed'),'true');
     await page.unroute('**/api/banking**');
+    await page.unroute('**/api/finance/overview**');
     await page.evaluate(() => load());
     await page.locator('#command-search').click();
     await page.locator('#command-input').fill('inexistente');
@@ -399,7 +422,7 @@ async function main() {
     await page.locator('form[data-form="finance"] input[name="description"]').fill('Assinatura software');
     await page.locator('form[data-form="finance"] input[name="amount"]').fill('49,90');
     await page.locator('form[data-form="finance"] button[type=submit]').click();
-    await page.getByText('Assinatura software').waitFor();
+    await page.locator('.finance-movements').getByText('Assinatura software').waitFor();
     await page.locator('a[data-view="shortcuts"]').first().click();
     await page.locator('[data-action="add-shortcut"]').first().click();
     await page.locator('form[data-form="shortcut"] input[name="label"]').fill('Meu portfólio');
@@ -427,7 +450,7 @@ async function main() {
     await page.screenshot({path:join(root,'dashboard-desktop.png'),fullPage:true,animations:'disabled'});
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(desktopOverflow,false,'Dashboard transborda horizontalmente em desktop');
-    const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch:true });
+    const mobile = await browser.newContext({ extraHTTPHeaders: { 'x-kito-session': session }, viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch:true });
     const mobilePage = await mobile.newPage();
     mobilePage.on('pageerror', e => errors.push('mobile: '+e.message));
     await mobilePage.goto(base);

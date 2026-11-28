@@ -6,6 +6,7 @@ import { ingest, startRun, finishRun, close } from './core.mjs';
 import { assessJob } from './job-match.mjs';
 import { getJobPreferences } from './hub.mjs';
 import { prepareApplication } from './application-prep.mjs';
+import { resolveJobPreferences } from './job-preferences.mjs';
 
 const [file, ...notes] = process.argv.slice(2);
 if (!file) {
@@ -30,17 +31,18 @@ try {
     : JSON.parse(raw);
   const items = Array.isArray(parsed) ? parsed : [parsed];
   found = items.length;
-  const preferences = getJobPreferences();
+  const preferences = resolveJobPreferences(getJobPreferences());
   for (const original of items) {
     try {
-      const item = prepareApplication(original);
+      const item = prepareApplication(original, { portfolio: preferences.portfolio_url, profileSummary: preferences.profile_summary });
       if (!item?.company || !item?.title) throw Error('Empresa e cargo são obrigatórios.');
       const assessment = assessJob(item, new Date(), preferences);
       if (!assessment.accepted) {
         filteredOut.push({ company: String(item?.company ?? '').slice(0, 200), title: String(item?.title ?? '').slice(0, 200), reason: assessment.reason });
         continue;
       }
-      const result = ingest({ ...item, match_score: assessment.score });
+      const result = ingest({ ...item, match_score: assessment.score,
+        match_highlights: { highlights: assessment.highlights || [], matched_keywords: assessment.matched_keywords || [] } });
       if (result.created) {
         added++;
         const source = String(item.source).trim();

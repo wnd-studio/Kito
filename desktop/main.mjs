@@ -1,12 +1,14 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, Notification, Tray, Menu } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, safeStorage, Notification, Tray, Menu, session } from 'electron';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { release } from 'node:os';
 import { checkLatestRelease } from './update-check.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const isolatedTestData = process.env.WND_TEST_USER_DATA_DIR
   ? resolve(process.env.WND_TEST_USER_DATA_DIR)
   : null;
+let legacyProfileName = null;
 if (isolatedTestData) {
   mkdirSync(isolatedTestData, { recursive: true });
   app.setPath('userData', isolatedTestData);
@@ -19,11 +21,20 @@ if (isolatedTestData) {
     return ['data/vagas.sqlite', 'gmail-credentials.bin', 'pluggy-credentials.bin', 'startup-configured']
       .some(file => existsSync(join(dir, file)));
   });
+  legacyProfileName = existing || null;
   const userData = join(appData, existing || 'Kito');
   mkdirSync(userData, { recursive: true });
   app.setPath('userData', userData);
 }
 const hasSingleInstance = app.requestSingleInstanceLock();
+// Mica (material translúcido do Windows 11) só a partir do build 22621.
+// Em sistemas anteriores, a janela mantém o fundo sólido.
+function micaSupported() {
+  if (process.platform !== 'win32' || process.env.KITO_DISABLE_MICA === '1') return false;
+  const build = Number(release().split('.')[2]);
+  return Number.isInteger(build) && build >= 22621;
+}
+const useMica = micaSupported();
 let mainWindow;
 let localServer;
 let pluggyCredentials = null;
@@ -213,8 +224,10 @@ function configureStorage() {
     process.env.VAGAS_OUTBOX_PATH = join(isolatedTestData, 'outbox');
     process.env.VAGAS_PORT = '0';
     process.env.VAGAS_DESKTOP = '1';
+    process.env.KITO_RESUME_DIR = join(isolatedTestData, 'curriculos');
     return;
   }
+  process.env.KITO_RESUME_DIR ||= join(app.getPath('documents'), 'Kito', 'Curriculos');
   // Em desenvolvimento, mantém o banco do projeto. Em instalações novas,
   // mantém os dados no perfil do Windows, independente da pasta de instalação.
   // Preserva a localização legada para instalações que já criaram o marcador.
@@ -228,6 +241,8 @@ function configureStorage() {
     : usedLegacyStorage && legacyDatabase ? legacyDatabase : standaloneDatabase;
 
   process.env.VAGAS_DB_PATH = database;
+  // Perfis anteriores ao rebranding podem herdar o filtro antigo de vagas, uma única vez.
+  if (legacyProfileName || (app.isPackaged && database === legacyDatabase)) process.env.KITO_LEGACY_PROFILE = '1';
   process.env.VAGAS_OUTBOX_PATH = database === standaloneDatabase
     ? join(app.getPath('userData'), 'outbox')
     : join(dirname(dirname(database)), 'outbox');
@@ -293,6 +308,7 @@ async function createDesktopWindow() {
     refreshPluggyProvider();
     return { configured: Boolean(process.env.PLUGGY_CLIENT_ID && process.env.PLUGGY_CLIENT_SECRET) };
   });
+  process.env.KITO_MICA = useMica ? '1' : '0';
   const backend = await import('../server.mjs');
   const { GmailService } = await import('../gmail.mjs');
   backend.setGmailService(new GmailService({
@@ -303,6 +319,22 @@ async function createDesktopWindow() {
   localServer = backend.server;
   const localUrl = await backend.serverReady;
   const localOrigin = new URL(localUrl).origin;
+  // O segredo de sessão vai só nas requisições da janela para o servidor local.
+  // Não usamos cookie: cookies não distinguem portas e vazariam para outros serviços em 127.0.0.1.
+  const sessionToken = backend.sessionToken;
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    let sameOrigin = false;
+    try { sameOrigin = new URL(details.url).origin === localOrigin; } catch { sameOrigin = false; }
+    const requestHeaders = { ...details.requestHeaders };
+    if (sameOrigin) requestHeaders['x-kito-session'] = sessionToken;
+    else delete requestHeaders['x-kito-session'];
+    callback({ requestHeaders });
+  });
+  // Nenhuma página pode pedir câmera, microfone, localização etc.
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission === 'notifications');
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'notifications');
 
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -313,7 +345,8 @@ async function createDesktopWindow() {
     show: false,
     title: 'Kito',
     icon: join(projectRoot, 'desktop', 'app-icon.png'),
-    backgroundColor: '#141615',
+    backgroundColor: useMica ? '#00000000' : '#141615',
+    ...(useMica ? { backgroundMaterial: 'mica' } : {}),
     autoHideMenuBar: true,
     frame: false,
     webPreferences: {

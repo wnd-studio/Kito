@@ -1,7 +1,8 @@
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { dbPath, canonicalUrl } from './core.mjs';
-import { BANK_CATEGORIES, bankInsights, classifyBankTransaction, transactionKind } from './bank-insights.mjs';
+import { BANK_CATEGORIES, bankInsights, classifyBankTransaction, transactionKind, financeOverview,
+  categoryInfo, resolveCategoryName, standardExpenseCategory, standardIncomeCategory, monthOffset } from './bank-insights.mjs';
 import { DEFAULT_JOB_PREFERENCES, LEGACY_JOB_PREFERENCES, validateJobPreferences } from './job-preferences.mjs';
 
 const db = new DatabaseSync(dbPath);
@@ -69,6 +70,10 @@ CREATE TABLE IF NOT EXISTS finance_bill_payments (
   bill_id INTEGER NOT NULL REFERENCES finance_bills(id) ON DELETE CASCADE,
   month TEXT NOT NULL, paid_at TEXT NOT NULL, PRIMARY KEY(bill_id, month)
 );
+CREATE TABLE IF NOT EXISTS finance_budgets (
+  category TEXT PRIMARY KEY, limit_cents INTEGER NOT NULL CHECK(limit_cents > 0), updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hub_transactions_date ON hub_transactions(occurred_on DESC, id DESC);
 `);
 db.exec('PRAGMA foreign_keys=ON');
 if (!db.prepare('PRAGMA table_info(bank_items)').all().some(column => column.name === 'source_updated_at')) {
@@ -106,29 +111,41 @@ export function setOverviewLayout(value){
   return layout;
 }
 
-export function getJobPreferences() {
+function storedJobPreferences() {
   const stored=db.prepare("SELECT value FROM hub_preferences WHERE key='job_preferences'").get()?.value;
-  if (stored) {
-    try { return validateJobPreferences(JSON.parse(stored)); } catch { /* versões antigas ou dados inválidos */ }
-  }
-  // Migração única. Depois de salva, a preferência não depende da quantidade de vagas.
-  const existing=db.prepare('SELECT 1 FROM opportunities LIMIT 1').get();
-  const preferences={ ...(existing ? LEGACY_JOB_PREFERENCES : DEFAULT_JOB_PREFERENCES) };
-  return setJobPreferences(preferences);
+  if (!stored) return null;
+  try { return validateJobPreferences(JSON.parse(stored)); } catch { return null; /* versões antigas ou dados inválidos */ }
 }
-
-export function setJobPreferences(value) {
-  const preferences=validateJobPreferences(value);
+function saveJobPreferences(preferences) {
   db.prepare("INSERT INTO hub_preferences(key,value) VALUES('job_preferences',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
     .run(JSON.stringify(preferences));
   return preferences;
+}
+
+export function getJobPreferences() {
+  const stored=storedJobPreferences();
+  if (stored) return stored;
+  // Migração única. O filtro antigo (com termos e cidades do autor) só vale para um
+  // perfil legado real, identificado pelo aplicativo Windows (KITO_LEGACY_PROFILE=1).
+  // Bancos novos ou de outras pessoas começam sempre com os padrões neutros.
+  const legacyProfile=process.env.KITO_LEGACY_PROFILE==='1' &&
+    Boolean(db.prepare('SELECT 1 FROM opportunities LIMIT 1').get());
+  return saveJobPreferences(validateJobPreferences({ ...(legacyProfile ? LEGACY_JOB_PREFERENCES : DEFAULT_JOB_PREFERENCES) }));
+}
+
+export function setJobPreferences(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Preferências de vagas inválidas.');
+  // Mescla com o que já está salvo: um formulário sem os campos opcionais novos
+  // (portfólio, resumo, fontes) não apaga valores definidos antes.
+  const preferences=validateJobPreferences({ ...(storedJobPreferences() || {}), ...value });
+  return saveJobPreferences(preferences);
 }
 
 export function getHub(day) {
   if(!validDate(day)) throw Error('Data inválida.');
   const tasks=db.prepare('SELECT * FROM hub_tasks ORDER BY done ASC, CASE priority WHEN \'high\' THEN 0 WHEN \'normal\' THEN 1 ELSE 2 END, due_date IS NULL, due_date, id DESC').all();
   const routines=db.prepare('SELECT r.*, CASE WHEN d.day IS NULL THEN 0 ELSE 1 END AS done FROM hub_routines r LEFT JOIN hub_routine_days d ON d.routine_id=r.id AND d.day=? ORDER BY r.time, r.id').all(day);
-  const transactions=db.prepare('SELECT * FROM hub_transactions ORDER BY occurred_on DESC,id DESC LIMIT 300').all();
+  const transactions=db.prepare('SELECT * FROM hub_transactions ORDER BY occurred_on DESC,id DESC LIMIT 300').all().map(annotateTransaction);
   const shortcuts=db.prepare('SELECT * FROM hub_shortcuts ORDER BY id DESC').all();
   const spaces=db.prepare('SELECT * FROM hub_spaces ORDER BY id DESC').all();
   const allItems=db.prepare('SELECT * FROM hub_space_items ORDER BY id DESC').all();
@@ -195,13 +212,34 @@ export function routineDay(id,day,done){
 }
 export function deleteRoutine(id){changes('DELETE FROM hub_routines WHERE id=?',idNum(id));return {ok:true};}
 
-export function addTransaction(d){
+// Categorias livres antigas continuam gravadas como texto. A leitura acrescenta a
+// categoria padrão equivalente e o ícone, sem alterar o texto original.
+function annotateTransaction(row){
+  const standard=row.type==='income'?standardIncomeCategory(row.category,row.description):standardExpenseCategory(row.category,row.description);
+  const info=categoryInfo(standard);
+  return {...row,category_standard:info.name,category_icon:info.icon,category_tone:info.tone,category_color:info.color};
+}
+function transactionFields(d){
+  if(!d || typeof d!=='object' || Array.isArray(d))throw Error('Lançamento inválido.');
   const description=requireText(d.description,'Descrição');
   if(!['income','expense'].includes(d.type))throw Error('Tipo inválido.');
   const amount=Number(d.amount_cents);
   if(!Number.isSafeInteger(amount)||amount<=0||amount>100000000000)throw Error('Valor inválido.');
   if(!validDate(d.occurred_on))throw Error('Data inválida.');
-  const r=db.prepare('INSERT INTO hub_transactions(description,type,amount_cents,category,occurred_on,created_at) VALUES(?,?,?,?,?,?)').run(description,d.type,amount,str(d.category,90)||'Geral',d.occurred_on,ISO());return {id:Number(r.lastInsertRowid)};
+  // Nome padrão ou chave de ícone são gravados no nome padrão; texto livre é preservado.
+  const raw=str(d.category,90);
+  const resolved=resolveCategoryName(raw);
+  const category=resolved?resolved:(raw||'Geral');
+  return {description,type:d.type,amount,category,occurred_on:d.occurred_on};
+}
+export function addTransaction(d){
+  const f=transactionFields(d);
+  const r=db.prepare('INSERT INTO hub_transactions(description,type,amount_cents,category,occurred_on,created_at) VALUES(?,?,?,?,?,?)').run(f.description,f.type,f.amount,f.category,f.occurred_on,ISO());return {id:Number(r.lastInsertRowid)};
+}
+export function editTransaction(id,d){
+  const f=transactionFields(d);
+  changes('UPDATE hub_transactions SET description=?,type=?,amount_cents=?,category=?,occurred_on=? WHERE id=?',f.description,f.type,f.amount,f.category,f.occurred_on,idNum(id));
+  return {ok:true,transaction:annotateTransaction(db.prepare('SELECT * FROM hub_transactions WHERE id=?').get(idNum(id)))};
 }
 export function deleteTransaction(id){changes('DELETE FROM hub_transactions WHERE id=?',idNum(id));return {ok:true};}
 
@@ -265,12 +303,7 @@ export function getBanking(month = new Date().toISOString().slice(0, 7)) {
     JOIN bank_accounts a ON a.id=t.account_id WHERE a.item_id=i.id) AS latest_transaction_on
     FROM bank_items i ORDER BY institution, id`).all();
   const accounts = db.prepare('SELECT * FROM bank_accounts ORDER BY name, id').all();
-  const allTransactions = db.prepare(`SELECT t.*, o.category AS category_override,
-    a.name AS account_name, a.currency, a.type AS account_type, i.institution
-    FROM bank_transactions t JOIN bank_accounts a ON a.id=t.account_id
-    JOIN bank_items i ON i.id=a.item_id
-    LEFT JOIN bank_category_overrides o ON o.transaction_id=t.id
-    ORDER BY t.occurred_on DESC,t.id DESC`).all();
+  const allTransactions = bankTransactionRows();
   const insights = bankInsights(allTransactions, month);
   const transactions = allTransactions.slice(0, 200).map(t => ({ ...t,
     category_label: classifyBankTransaction(t), movement_kind: transactionKind(t)
@@ -285,9 +318,74 @@ export function getBanking(month = new Date().toISOString().slice(0, 7)) {
   return { items, accounts, transactions, balanceCents, insights, bills: getFinanceBills(month) };
 }
 
+function bankTransactionRows(since = null) {
+  return db.prepare(`SELECT t.*, o.category AS category_override,
+    a.name AS account_name, a.currency, a.type AS account_type, i.institution
+    FROM bank_transactions t JOIN bank_accounts a ON a.id=t.account_id
+    JOIN bank_items i ON i.id=a.item_id
+    LEFT JOIN bank_category_overrides o ON o.transaction_id=t.id
+    ${since ? 'WHERE t.occurred_on>=?' : ''}
+    ORDER BY t.occurred_on DESC,t.id DESC`).all(...(since ? [since] : []));
+}
+
+const STALE_BANK_MS = 24 * 3600000;
+function bankStatus(now = Date.now()) {
+  const items = db.prepare('SELECT id,institution,last_synced_at,source_updated_at,last_error FROM bank_items ORDER BY institution,id').all();
+  const synced = items.map(item => Date.parse(item.last_synced_at)).filter(Number.isFinite);
+  const errors = items.filter(item => item.last_error).length;
+  const neverSynced = items.filter(item => !item.last_synced_at).length;
+  const oldest = synced.length ? Math.min(...synced) : null;
+  const stale = items.length > 0 && (errors > 0 || neverSynced > 0 || oldest === null || now - oldest > STALE_BANK_MS);
+  return {
+    connected: items.length,
+    lastSyncedAt: oldest === null ? null : new Date(oldest).toISOString(),
+    stale,
+    staleReason: !items.length ? null : errors ? 'error' : neverSynced ? 'never_synced' : stale ? 'outdated' : null,
+    itemsWithError: errors
+  };
+}
+
+// Junta lançamentos manuais e bancos. A janela de 7 meses cobre comparação,
+// médias de 6 meses e o histórico; recorrências usam até 180 dias de dados importados.
+const localMonth = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+export function getFinanceOverview(month = localMonth(), { configured = false, now = new Date() } = {}) {
+  if (!validMonth(month)) throw Error('Mês inválido.');
+  const since = `${monthOffset(month, -6)}-01`;
+  const until = `${monthOffset(month, 1)}-01`;
+  const manual = db.prepare('SELECT * FROM hub_transactions WHERE occurred_on>=? AND occurred_on<? ORDER BY occurred_on,id').all(since, until);
+  const bank = bankTransactionRows(since).filter(row => row.occurred_on < until);
+  const budgets = db.prepare('SELECT category,limit_cents FROM finance_budgets ORDER BY category').all();
+  return financeOverview({ month, manual, bank, bills: getFinanceBills(month), budgets,
+    bankStatus: { configured: Boolean(configured), ...bankStatus(now.getTime()) }, now });
+}
+
+const budgetCategory = value => {
+  const name = resolveCategoryName(value);
+  if (!name || !BANK_CATEGORIES.concat('Transferências').includes(name)) throw Error('Categoria de despesa inválida.');
+  return name;
+};
+export function setFinanceBudget(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Orçamento inválido.');
+  const category = budgetCategory(data.category);
+  const limit = Number(data.limit_cents);
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100000000000) throw Error('Limite inválido.');
+  db.prepare(`INSERT INTO finance_budgets(category,limit_cents,updated_at) VALUES(?,?,?)
+    ON CONFLICT(category) DO UPDATE SET limit_cents=excluded.limit_cents,updated_at=excluded.updated_at`).run(category, limit, ISO());
+  return { category, limit_cents: limit };
+}
+export function deleteFinanceBudget(value) {
+  changes('DELETE FROM finance_budgets WHERE category=?', budgetCategory(value));
+  return { ok: true };
+}
+export function getFinanceBudgets() {
+  return db.prepare('SELECT category,limit_cents,updated_at FROM finance_budgets ORDER BY category').all()
+    .map(row => ({ ...row, ...(({ name, kind, ...info }) => info)(categoryInfo(row.category)) }));
+}
+
 export function setBankCategory(id, category) {
   if (typeof id !== 'string' || !id || id.length > 240 ||
       !db.prepare('SELECT id FROM bank_transactions WHERE id=?').get(id)) throw Error('Movimentação inexistente.');
+  if (typeof category === 'string' && category) category = resolveCategoryName(category) ?? category;
   if (category === '') db.prepare('DELETE FROM bank_category_overrides WHERE transaction_id=?').run(id);
   else {
     if (![...BANK_CATEGORIES, 'Transferências'].includes(category)) throw Error('Categoria inválida.');
@@ -347,6 +445,7 @@ export function saveBankSync(value, item, accountsWithTransactions) {
 
 export function addShortcut(d){
   const label=requireText(d.label,'Nome');const url=canonicalUrl(d.url);
+  if(db.prepare('SELECT 1 FROM hub_shortcuts WHERE url=?').get(url))throw Error('Esse atalho já existe.');
   const r=db.prepare('INSERT INTO hub_shortcuts(label,url,created_at) VALUES(?,?,?)').run(label,url,ISO());return {id:Number(r.lastInsertRowid)};
 }
 export function deleteShortcut(id){changes('DELETE FROM hub_shortcuts WHERE id=?',idNum(id));return {ok:true};}

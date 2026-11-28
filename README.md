@@ -10,7 +10,7 @@ Um aplicativo para Windows que reúne oportunidades de trabalho, tarefas, rotina
 
 [**Como usar**](#comece-aqui) · [**Funcionalidades**](#o-que-você-encontra-no-kito) · [**Desenvolvimento**](#para-desenvolvedores) · [**Guia completo**](docs/GUIA.md)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.0.6-252826?style=flat-square&labelColor=141615&color=D6FF44)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.1.0-252826?style=flat-square&labelColor=141615&color=D6FF44)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows-252826?style=flat-square&labelColor=141615)
 ![Tecnologias](https://img.shields.io/badge/Electron-Node.js%20%2B%20SQLite-252826?style=flat-square&labelColor=141615)
 
@@ -29,16 +29,16 @@ Os dados são armazenados localmente em SQLite. As integrações externas são o
 | Área | Para que serve |
 | --- | --- |
 | **Hoje** | Visualizar um resumo do dia e acessar suas próximas ações. |
-| **Vagas & propostas** | Buscar vagas remotas na Remotive, verificar anúncios, cadastrar oportunidades e acompanhar candidaturas. |
+| **Vagas & propostas** | Buscar vagas remotas na Remotive, Arbeitnow, Remote OK e Jobicy com nota de aderência, verificar anúncios, cadastrar oportunidades e acompanhar candidaturas. |
 | **Correio** | Conectar uma conta Gmail e acompanhar mensagens relacionadas às candidaturas. |
 | **Tarefas e rotina** | Organizar atividades, compromissos e hábitos. |
-| **Finanças** | Registrar movimentações, controlar contas e consultar dados bancários pelo Pluggy, com indicação da última atualização da fonte. |
+| **Finanças** | Ver quanto entrou e saiu no mês, para onde foi o dinheiro por categoria, orçamentos, contas e dados bancários pelo Pluggy. |
 | **Espaços** | Agrupar notas, links e checklists por assunto. |
 | **Meu PC e atalhos** | Consultar informações do computador e abrir itens frequentes. |
 
 ### Uma interface para personalizar
 
-- **Quatro temas** — Kito, Meia-noite, Claro e Grafite.
+- **Aparência** — Automático, Claro ou Escuro, com cor de destaque à escolha.
 - **Atalhos rápidos** — pressione `Ctrl + K` para navegar e abrir ações.
 - **Visão geral ajustável** — organize cards e oculte módulos que não usa.
 - **Controle de candidaturas** — cada candidatura precisa ser aprovada individualmente antes do envio pelo Kito.
@@ -72,7 +72,7 @@ npm run test:ui
 npm run build:win
 ```
 
-O build gera um **instalador** e uma **versão portátil** na pasta `release/`. Para usar a interface apenas no navegador local, execute `npm start` e abra `http://127.0.0.1:4517`.
+O build gera um **instalador** e uma **versão portátil** na pasta `release/`. Para usar a interface apenas no navegador local, execute `npm start` e abra o link de acesso de uso único exibido no terminal (`http://127.0.0.1:4517/?token=…`). A API local exige essa sessão.
 
 ## Integrações opcionais
 

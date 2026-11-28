@@ -1,11 +1,11 @@
 import http from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats } from './core.mjs';
+import { join, basename } from 'node:path';
+import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, deleteTransaction, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
-import { bankSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
+import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { searchJobs } from './job-search.mjs';
 
@@ -13,6 +13,31 @@ let PORT = Number(process.env.VAGAS_PORT ?? 4517);
 const HOST = '127.0.0.1';
 let BASE = `http://${HOST}:${PORT}`;
 const csrf = randomBytes(24).toString('hex');
+// Segredo de sessão: sem ele nenhum processo local lê a página (e o token CSRF) nem a API.
+// O Electron envia o segredo no cabeçalho x-kito-session; o navegador usa um cookie HttpOnly
+// obtido pelo link de acesso impresso no console.
+const envSession = process.env.KITO_SESSION_TOKEN || '';
+export const sessionToken = /^[A-Za-z0-9_-]{32,128}$/.test(envSession) ? envSession : randomBytes(32).toString('base64url');
+const SESSION_COOKIE = 'kito_session';
+const desktopMode = process.env.VAGAS_DESKTOP === '1';
+let accessCode = randomBytes(24).toString('base64url');
+const digest = value => createHash('sha256').update(String(value)).digest();
+const sameSecret = (a, b) => timingSafeEqual(digest(a), digest(b));
+function cookieValue(req, name) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const index = part.indexOf('=');
+    if (index > 0 && part.slice(0, index).trim() === name) return part.slice(index + 1).trim();
+  }
+  return '';
+}
+function authorized(req) {
+  const header = req.headers['x-kito-session'];
+  if (typeof header === 'string' && header && sameSecret(header, sessionToken)) return true;
+  const cookie = cookieValue(req, SESSION_COOKIE);
+  return Boolean(cookie) && sameSecret(cookie, sessionToken);
+}
+export function accessUrl() { return `${BASE}/?token=${accessCode}`; }
+class RequestError extends Error {}
 let gmail = null;
 let notifyMail = () => {};
 let mailSyncPromise = null;
@@ -110,38 +135,113 @@ function json(res,code,body) {
 }
 async function body(req) {
   let text='';
-  for await (const chunk of req) {text+=chunk.toString();if(text.length>100000)throw Error('Corpo da requisição grande demais.');}
-  return JSON.parse(text || '{}');
+  for await (const chunk of req) {text+=chunk.toString();if(text.length>100000)throw new RequestError('Corpo da requisição grande demais.');}
+  try { return JSON.parse(text || '{}'); }
+  catch { throw new RequestError('Requisição inválida.'); }
+}
+const HTML_HEADERS = {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",'X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
+function unauthorizedPage(res) {
+  res.writeHead(401, HTML_HEADERS);
+  res.end('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Kito</title><h1>Acesso restrito</h1><p>Abra o Kito pelo aplicativo do Windows ou use o link de acesso exibido no terminal que iniciou o servidor.</p></html>');
+}
+// Erros de validação do próprio Kito são mensagens para o usuário. Falhas inesperadas
+// (SQLite, rede, bugs) recebem resposta genérica e o detalhe fica só no console.
+function errorResponse(error) {
+  if (error instanceof PluggyError) return [error.status, error.message];
+  if (error instanceof RequestError) return [400, error.message];
+  if (error?.code === 'ERR_INVALID_URL') return [400, 'Link inválido.'];
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return [504, 'O serviço externo demorou para responder. Tente novamente.'];
+  if (isNetworkFailure(error)) {
+    console.error('Kito: falha de rede', error?.cause || error);
+    return [502, 'Sem conexão com o serviço. Verifique sua internet e tente novamente.'];
+  }
+  const unexpected = error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError ||
+    error instanceof SyntaxError || (typeof error?.code === 'string' && error.code.length > 0) || !(error instanceof Error);
+  if (unexpected) {
+    console.error('Kito: erro interno', error);
+    return [500, 'Erro interno. Tente novamente.'];
+  }
+  return [400, error.message];
+}
+const NETWORK_CODES = new Set(['ECONNREFUSED','ECONNRESET','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ENETUNREACH','EHOSTUNREACH','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET']);
+function isNetworkFailure(error) {
+  if (!error) return false;
+  if (error instanceof TypeError && /fetch failed|network/i.test(error.message || '')) return true;
+  return NETWORK_CODES.has(error.code) || NETWORK_CODES.has(error.cause?.code);
+}
+function parseHighlights(raw) {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const list = key => Array.isArray(value[key]) ? value[key].filter(entry => typeof entry === 'string').slice(0, 12) : [];
+    return { highlights: list('highlights'), matched_keywords: list('matched_keywords') };
+  } catch { return null; }
+}
+function presentOpportunity(item) {
+  const requiresConfirmation = item.channel === 'email' && item.status === 'pending_review' && !item.recipient_confirmed;
+  let resumeOutside = false;
+  if (item.resume_path) { try { resolveResumePath(item.resume_path); } catch { resumeOutside = true; } }
+  const { match_highlights: rawHighlights, ...rest } = item;
+  return { ...rest, recipient_confirmed: Boolean(item.recipient_confirmed),
+    resume_name: item.resume_path ? basename(item.resume_path) : '',
+    resume_outside_folder: resumeOutside,
+    match_highlights: parseHighlights(rawHighlights),
+    requires_recipient_confirmation: requiresConfirmation };
 }
 const server=http.createServer(async(req,res)=>{
   try {
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)) return json(res,403,{error:'Acesso permitido apenas pelo endereço local.'});
     const url = new URL(req.url, BASE);
-    if (req.method==='GET' && ['/', '/index.html'].includes(url.pathname)) {
-      const html=readFileSync(join(import.meta.dirname,'public','index.html'),'utf8')
-        .replace('%%CSRF%%',csrf)
-        .replace('%%DESKTOP%%',process.env.VAGAS_DESKTOP==='1'?'desktop-app':'');
-      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",'X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'});
-      return res.end(html);
-    }
     if (req.method==='GET' && url.pathname==='/favicon.ico') { res.writeHead(204,{'Cache-Control':'public, max-age=3600'});return res.end(); }
     if (req.method==='GET' && assets.has(url.pathname)) {
       const [name,type]=assets.get(url.pathname);
       res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
       return res.end(readFileSync(join(import.meta.dirname,'public',name)));
     }
-    if (req.method==='GET' && url.pathname==='/api/opportunities') return json(res,200,{items:list({status:url.searchParams.get('status')||'',search:url.searchParams.get('q')||''}),stats:stats()});
+    if (req.method==='GET' && url.pathname==='/' && url.searchParams.has('token')) {
+      const token=url.searchParams.get('token')||'';
+      const oneTime=sameSecret(token,accessCode);
+      if(!oneTime && !sameSecret(token,sessionToken)) return unauthorizedPage(res);
+      if(oneTime){
+        // O link de acesso vale uma vez. Um novo é gerado para outro navegador.
+        accessCode=randomBytes(24).toString('base64url');
+        if(!desktopMode) console.log(`Kito: novo link de acesso ${accessUrl()}`);
+      }
+      res.writeHead(303,{'Location':'/','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
+        'Set-Cookie':`${SESSION_COOKIE}=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`});
+      return res.end();
+    }
+    if (!authorized(req)) {
+      if (req.method==='GET' && ['/', '/index.html'].includes(url.pathname)) return unauthorizedPage(res);
+      return json(res,401,{error:'Sessão do Kito inválida. Abra o aplicativo novamente.'});
+    }
+    if (req.method==='GET' && ['/', '/index.html'].includes(url.pathname)) {
+      const html=readFileSync(join(import.meta.dirname,'public','index.html'),'utf8')
+        .replace('%%CSRF%%',csrf)
+        .replace('%%DESKTOP%%',desktopMode?(process.env.KITO_MICA==='1'?'desktop-app desktop-mica':'desktop-app'):'');
+      res.writeHead(200,HTML_HEADERS);
+      return res.end(html);
+    }
+    if (req.method==='GET' && url.pathname==='/api/opportunities') return json(res,200,{
+      items:list({status:url.searchParams.get('status')||'',search:url.searchParams.get('q')||''}).map(presentOpportunity),
+      stats:stats(), resume_folder:resumeFolder()});
     if (req.method==='GET' && url.pathname==='/api/activity') return json(res,200,{events:recentEvents(),runs:recentRuns()});
     if (req.method==='GET' && url.pathname==='/api/hub') return json(res,200,getHub(url.searchParams.get('day')||new Date().toISOString().slice(0,10)));
     if (req.method==='GET' && url.pathname==='/api/pc') return json(res,200,getPc());
     if (req.method==='GET' && url.pathname==='/api/banking') return json(res,200,bankSnapshot(url.searchParams.get('month')||undefined));
+    if (req.method==='GET' && url.pathname==='/api/finance/overview') return json(res,200,financeSnapshot(url.searchParams.get('month')||undefined));
+    if (req.method==='GET' && url.pathname==='/api/finance/budgets') return json(res,200,{budgets:getFinanceBudgets()});
     if (req.method==='GET' && url.pathname==='/api/mail/status') return json(res,200,mailStatus());
     if (req.method==='GET' && url.pathname==='/api/mail/inbox') return json(res,200,{threads:await requireGmail().inbox(20)});
     const mailThread=url.pathname.match(/^\/api\/mail\/threads\/([a-z0-9]{8,40})$/i);
     if (req.method==='GET' && mailThread) {
-      const thread=await requireGmail().getThread(mailThread[1]);
-      if(mailLinks().some(link=>link.thread_id===thread.id))acknowledgeMailReply(thread.id);
-      return json(res,200,{thread});
+      // Leitura sem efeito colateral. Marcar como lida é POST /api/mail/threads/:id/read.
+      const service=requireGmail();
+      const thread=await service.getThread(mailThread[1]);
+      let replyTo='';
+      try { replyTo=service.replyRecipient(thread)?.to || ''; } catch { replyTo=''; }
+      return json(res,200,{thread:{...thread,replyTo}});
     }
     if(req.method==='POST') {
       if(req.headers.origin!==BASE || req.headers['x-csrf-token']!==csrf || !String(req.headers['content-type']||'').startsWith('application/json')) return json(res,403,{error:'Origem ou token inválido.'});
@@ -158,6 +258,12 @@ const server=http.createServer(async(req,res)=>{
         return json(res,200,{status});
       }
       if(url.pathname==='/api/mail/sync')return json(res,200,{status:await syncMail()});
+      const mailRead=url.pathname.match(/^\/api\/mail\/threads\/([a-z0-9]{8,40})\/read$/i);
+      if(mailRead){
+        const linked=mailLinks().some(link=>link.thread_id===mailRead[1]);
+        if(linked)acknowledgeMailReply(mailRead[1]);
+        return json(res,200,{ok:true,acknowledged:linked});
+      }
       const mailReply=url.pathname.match(/^\/api\/mail\/threads\/([a-z0-9]{8,40})\/reply$/i);
       if(mailReply){
         const message=String(data.message||'').trim();
@@ -170,6 +276,10 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/routines')return json(res,200,{ok:true,...addRoutine(data)});
       if(url.pathname==='/api/transactions')return json(res,200,{ok:true,...addTransaction(data)});
       if(url.pathname==='/api/finance/bills')return json(res,200,{ok:true,...addFinanceBill(data)});
+      if(url.pathname==='/api/finance/budgets')return json(res,200,{ok:true,budget:setFinanceBudget(data)});
+      if(url.pathname==='/api/finance/budgets/remove')return json(res,200,{ok:true,...deleteFinanceBudget(data.category)});
+      const transactionEdit=url.pathname.match(/^\/api\/transactions\/(\d+)\/edit$/);
+      if(transactionEdit)return json(res,200,{ok:true,...editTransaction(transactionEdit[1],data)});
       const financeBillAction=url.pathname.match(/^\/api\/finance\/bills\/(\d+)\/(paid|delete)$/);
       if(financeBillAction){
         const [,id,action]=financeBillAction;
@@ -232,18 +342,22 @@ const server=http.createServer(async(req,res)=>{
           return json(res,200,{ok:true,item:transition(id,'needs_action','Inscrição externa autorizada. Abra o link da vaga e finalize o formulário.'),
             message:'Aprovada. Abra a página de inscrição para concluir.'});
         }
-        return json(res,200,{ok:true,item:result});
+        return json(res,200,{ok:true,item:action==='edit'?presentOpportunity(result):result});
       }
     }
     return json(res,404,{error:'Rota não encontrada.'});
-  } catch(error) {return json(res,error instanceof PluggyError?error.status:400,{error:error.message});}
+  } catch(error) {
+    const [status,message]=errorResponse(error);
+    return json(res,status,{error:message});
+  }
 });
 export const serverReady = new Promise((resolve, reject) => {
   server.once('error',reject);
   server.listen(PORT,HOST,()=>{
     PORT = server.address().port;
     BASE = `http://${HOST}:${PORT}`;
-    console.log(`Kito: ${BASE}`);
+    // No modo navegador, o link contém um código de uso único que vira cookie de sessão.
+    console.log(desktopMode ? `Kito: ${BASE}` : `Kito: ${BASE}\nAbra este link de acesso (uso único): ${accessUrl()}`);
     resolve(BASE);
   });
 });

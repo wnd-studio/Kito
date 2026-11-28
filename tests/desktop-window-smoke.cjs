@@ -91,7 +91,7 @@ async function checkHeader(page, width) {
     await page.locator('input[name="clientId"]').fill('fake-client-id');
     await page.locator('input[name="clientSecret"]').fill('fake-client-secret');
     await page.locator('form[data-form="bank-credentials"] button[type="submit"]').click();
-    await page.waitForFunction(() => document.querySelector('.bank-hero h2')?.textContent.includes('Pluggy configurado'));
+    await page.waitForFunction(() => document.querySelector('.finance-banks .finance-section-heading p')?.textContent.includes('Pluggy configurado'));
     const encryptedPath = join(userData, 'pluggy-credentials.bin');
     assert.ok(existsSync(encryptedPath), 'Credenciais criptografadas não foram persistidas');
     assert.ok(!readFileSync(encryptedPath).includes(Buffer.from('fake-client-secret')), 'Secret armazenado em texto puro');
@@ -109,7 +109,7 @@ async function checkHeader(page, width) {
     assert.equal(hidden.visible, false, 'Fechar deve ocultar a janela na bandeja');
     assert.equal(hidden.destroyed, false, 'Fechar não deve encerrar os serviços em segundo plano');
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show());
-    await page.locator('.bank-hero h2').waitFor();
+    await page.locator('.finance-banks .finance-section-heading p').waitFor();
 
     const closed = application.waitForEvent('close', { timeout: 10000 });
     await application.evaluate(({ app }) => app.quit());
@@ -120,10 +120,11 @@ async function checkHeader(page, width) {
     const reopened = await application.firstWindow();
     reopened.on('dialog', dialog => dialog.accept());
     await reopened.locator('a[data-view="finance"]').first().click();
-    await reopened.locator('.bank-hero h2').getByText('Pluggy configurado. Adicione suas conexões.').waitFor();
+    await reopened.locator('.finance-banks .finance-section-heading p').getByText('Pluggy configurado', { exact: false }).waitFor();
     await reopened.locator('[data-action="add-bank-credentials"]').click();
     await reopened.locator('[data-action="clear-bank-credentials"]').click();
-    await reopened.locator('.bank-hero h2').getByText('Conecte suas contas pelo Pluggy').waitFor();
+    await reopened.locator('.kito-confirm [data-confirm="accept"]').click();
+    await reopened.locator('.finance-banks .finance-section-heading p').getByText('Conecte suas contas pelo Pluggy', { exact: false }).waitFor();
     assert.equal(existsSync(encryptedPath), false, 'Arquivo de credenciais não foi excluído');
     console.log('PASSOU: controles da janela, persistência, redimensionamento e zoom real de 200% sem cortes.');
   } finally {

@@ -33,10 +33,12 @@ async function main() {
     });
   });
   const base = `http://127.0.0.1:${port}`;
+  // Segredo de sessão enviado em todas as requisições, como faz o aplicativo Windows.
+  const session = require('node:crypto').randomBytes(32).toString('base64url');
   const server = spawn(process.execPath, ['server.mjs'], {
     cwd: root,
     windowsHide: true,
-    env: { ...process.env, VAGAS_DB_PATH: join(folder, 'test.sqlite'), VAGAS_PORT: String(port) }
+    env: { ...process.env, VAGAS_DB_PATH: join(folder, 'test.sqlite'), VAGAS_PORT: String(port), KITO_SESSION_TOKEN: session }
   });
   let logs = '';
   server.stdout.on('data', chunk => { logs += chunk.toString(); });
@@ -47,7 +49,7 @@ async function main() {
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt++) {
       try {
-        const response = await fetch(base);
+        const response = await fetch(base, { headers: { 'x-kito-session': session } });
         if (response.ok) { ready = true; break; }
       } catch {}
       if (server.exitCode !== null) throw Error(`Servidor encerrou: ${logs}`);
@@ -56,7 +58,7 @@ async function main() {
     assert.ok(ready, `Servidor indisponível: ${logs}`);
 
     browser = await chromium.launch({ headless: true, executablePath: edge, args: ['--no-first-run'] });
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ extraHTTPHeaders: { 'x-kito-session': session }, viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const browserErrors = [];
     page.on('pageerror', error => browserErrors.push(error.message));

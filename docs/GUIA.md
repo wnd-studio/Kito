@@ -25,7 +25,7 @@ npm ci
 npm run desktop
 ```
 
-Para usar pelo navegador local, execute `npm start` e abra `http://127.0.0.1:4517`. O servidor escuta somente no computador onde foi iniciado. A integração com Gmail e o armazenamento protegido de credenciais são fornecidos pela versão Electron.
+Para usar pelo navegador local, execute `npm start` e abra o **link de acesso** exibido no terminal (`http://127.0.0.1:4517/?token=...`). O link vale uma única vez: ele grava um cookie de sessão protegido no navegador e um novo link aparece no terminal para outro navegador. Para fixar o segredo (por exemplo, em scripts), defina `KITO_SESSION_TOKEN` com 32 a 128 caracteres `A-Z a-z 0-9 _ -` antes de iniciar e use `/?token=<segredo>` ou o cabeçalho `x-kito-session`. O servidor escuta somente no computador onde foi iniciado. A integração com Gmail e o armazenamento protegido de credenciais são fornecidos pela versão Electron.
 
 ```powershell
 npm test
@@ -85,11 +85,13 @@ Os canais de candidatura aceitos são `form`, `manual` e `email`. O envio de e-m
 
 Cada candidatura exige aprovação individual dentro do aplicativo. Para o canal `email`, ao clicar em **Aprovar** com o Gmail conectado, o aplicativo pode enviar a mensagem imediatamente. Caso a conexão esteja indisponível, a candidatura aprovada poderá aguardar na fila até a conexão ser restabelecida. Revise destinatário, apresentação e currículo antes de aprovar.
 
+Antes de aprovar um envio por e-mail, confirme o destinatário e o anexo. Destinatários vindos de importação ficam marcados como **não confirmados** e a aprovação é recusada até você confirmar ou digitar outro endereço. Importações nunca definem o currículo anexado: você escolhe o arquivo na revisão da vaga, e ele precisa estar na **pasta de currículos** do Kito (`DocumentosKitoCurriculos`, ou o caminho em `KITO_RESUME_DIR`). Arquivos fora dessa pasta, ou que não sejam PDF, DOC ou DOCX, são recusados para anexo e para o pacote de candidatura.
+
 Em candidaturas com `form` ou `manual`, o Kito abre a etapa para ação humana. Uma aprovação nessa modalidade não confirma que o formulário foi enviado. Mensagens cujo envio ficou incerto exigem conferência no Gmail antes de qualquer nova tentativa.
 
 ## Conectar o Gmail
 
-A integração é opcional e utiliza a API do Gmail por OAuth. Cada pessoa deve criar suas credenciais no Google Cloud, ativar a **Gmail API**, configurar a tela de consentimento OAuth e criar credenciais OAuth do tipo **Aplicativo para computador**. Projetos em modo de teste devem incluir os respectivos usuários de teste. O consentimento solicita permissões de leitura e envio de mensagens.
+A integração é opcional e utiliza a API do Gmail por OAuth. Cada pessoa deve criar suas credenciais no Google Cloud, ativar a **Gmail API**, configurar a tela de consentimento OAuth e criar credenciais OAuth do tipo **Aplicativo para computador**. Projetos em modo de teste devem incluir os respectivos usuários de teste. O consentimento solicita dois escopos: `gmail.send`, para enviar candidaturas aprovadas, respostas e avisos ao seu próprio endereço, e `gmail.readonly`, para mostrar a caixa de entrada, conferir a pasta Enviados (evita reenvio duplicado por conciliação de Message-ID) e acompanhar respostas de recrutadores. O Kito não altera, apaga nem move mensagens. Antes de enviar uma resposta, o aplicativo mostra o endereço de destino calculado a partir de Reply-To/From.
 
 Abra **Correio** no aplicativo Windows, informe o Client ID e o Client Secret da sua própria aplicação OAuth e clique em **Conectar Gmail**. O aplicativo armazena credenciais e tokens com a proteção de dados do Windows no perfil local do usuário.
 
@@ -108,6 +110,16 @@ O banco SQLite, os documentos de candidatura gerados e as credenciais pertencem 
 As pastas de dados e credenciais, executáveis gerados, backups, arquivos importados e segredos estão excluídos do controle de versão pelo `.gitignore`. Verifique o conteúdo do repositório antes de publicá-lo e nunca inclua arquivos `.env`, tokens OAuth, dados bancários ou currículos pessoais.
 
 A conexão com Gmail e Pluggy usa os serviços dessas plataformas quando habilitada. Os comandos de importação e os serviços externos podem depender de acesso à internet.
+
+## Segurança
+
+- **Sessão local:** o servidor em `127.0.0.1` exige um segredo de sessão em todas as rotas `/api` e na página principal. O aplicativo Windows envia o segredo apenas nas requisições da própria janela; no navegador, ele fica num cookie `HttpOnly` e `SameSite=Strict`. Sem o segredo, outros programas do computador não conseguem ler o token CSRF, os e-mails ou os dados bancários.
+- **Escritas protegidas:** todo POST exige a origem local exata, o token CSRF e `Content-Type: application/json`. Ler uma conversa do Gmail não altera nada; marcar uma resposta como lida é um POST separado.
+- **Erros:** falhas inesperadas retornam uma mensagem genérica; o detalhe fica apenas no console.
+- **Aplicativo Windows:** isolamento de contexto, sandbox, navegação externa bloqueada, credenciais Gmail e Pluggy cifradas com a proteção do Windows e nenhuma permissão de câmera, microfone ou localização concedida às páginas.
+- **Candidaturas:** só são enviadas após aprovação individual, com destinatário confirmado e anexo vindo da pasta de currículos. Envios incertos são conciliados pela pasta Enviados e nunca repetidos automaticamente.
+- **Preferências de vagas:** instalações novas começam com filtros neutros. O filtro antigo só é aplicado uma vez a perfis legados reais.
+- **Kito Mobile:** backups importados são validados campo a campo, a página usa uma política de conteúdo que só aceita scripts do próprio aplicativo, e o backup automático do Android está desativado para os dados financeiros.
 
 ## Publicação de código e distribuição
 

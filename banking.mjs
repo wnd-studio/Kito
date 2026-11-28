@@ -1,5 +1,5 @@
 import { createPluggyClient, hasPluggyCredentials, PluggyError } from './pluggy.mjs';
-import { getBanking, markBankError, saveBankSync } from './hub.mjs';
+import { getBanking, getFinanceOverview, markBankError, saveBankSync } from './hub.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const client = createPluggyClient();
@@ -29,6 +29,10 @@ async function importItem(id, item, dateFrom, clientImpl = client) {
 
 export function bankSnapshot(month) {
   return { configured: hasPluggyCredentials(), ...getBanking(month) };
+}
+
+export function financeSnapshot(month) {
+  return getFinanceOverview(month || undefined, { configured: hasPluggyCredentials() });
 }
 
 export async function syncBanking() {

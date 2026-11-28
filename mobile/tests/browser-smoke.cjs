@@ -49,7 +49,7 @@ async function main() {
     const errors = [];
     page.on('pageerror',error => errors.push(error.message));
     await page.goto(url);
-    await page.getByRole('heading',{name:/Seu dia/}).waitFor();
+    await page.getByRole('heading',{name:/Hoje/}).waitFor();
     const logo = page.locator('.app-header .brand-mark img');
     await logo.waitFor({state:'visible'});
     assert.equal(await logo.getAttribute('src'),'/kito-mark.png','Logo do cabeçalho deve usar a marca oficial');
@@ -73,11 +73,28 @@ async function main() {
 
     await page.locator('[data-nav="finance"]').last().click();
     await page.locator('[data-add="transactions"]').click();
-    await page.locator('#editor-fields [name="title"]').fill('Freelance');
+    await page.locator('#editor-fields [name="title"]').fill('Site institucional');
     await page.locator('#editor-fields [name="amount"]').fill('1.230,50');
-    await page.locator('#editor-fields [name="type"]').selectOption('income');
+    await page.locator('.type-switch label',{hasText:'Entrada'}).click();
+    assert.equal(await page.locator('#category-picker [value="Freelance"]').count(),1,'Categorias de entrada após trocar o tipo');
+    await page.locator('.category-option',{hasText:'Freelance'}).click();
     await page.locator('#editor-form [type="submit"]').click();
-    await page.getByText('Freelance').waitFor();
+    await page.getByText('Site institucional').waitFor();
+    // O evento "close" do <dialog> é assíncrono: espera a limpeza em vez de checar no mesmo instante.
+    await page.waitForFunction(() => document.querySelectorAll('#editor-fields *').length === 0, null, {timeout:3000})
+      .catch(() => {});
+    assert.equal(await page.locator('#editor-fields *').count(),0,'Editor limpo ao fechar');
+    await page.locator('[data-add="transactions"]').click();
+    await page.locator('#editor-fields [name="title"]').fill('Mercado');
+    await page.locator('#editor-fields [name="amount"]').fill('230,00');
+    await page.locator('.category-option',{hasText:'Alimentação'}).click();
+    await page.locator('#editor-form [type="submit"]').click();
+    await page.locator('.donut').waitFor();
+    assert.ok(await page.locator('.category-row',{hasText:'Alimentação'}).count() >= 1,'Gasto aparece por categoria');
+    assert.ok(await page.locator('.category-row',{hasText:'Freelance'}).count() >= 1,'Entrada aparece por origem');
+    await page.locator('[data-month-step="-1"]').click();
+    assert.equal(await page.locator('.donut').count(),0,'Mês anterior sem gastos');
+    await page.locator('[data-month-step="1"]').click();
     assert.ok(await page.getByText('R$ 1.230,50').count() > 0);
     await page.locator('[data-add="bills"]').click();
     await page.locator('#editor-fields [name="title"]').fill('Internet');
@@ -116,9 +133,11 @@ async function main() {
     await page.getByText('Portfólio').waitFor();
 
     await page.locator('.avatar').click();
-    await page.locator('[data-theme="midnight"]').click();
+    await page.locator('[data-appearance="dark"]').click();
+    await page.locator('[data-accent="blue"]').click();
     await page.reload();
-    assert.equal(await page.locator('html').getAttribute('data-theme'),'midnight');
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+    assert.equal(await page.locator('html').getAttribute('data-accent'),'blue');
     await page.locator('.avatar').click();
     const downloadPromise = page.waitForEvent('download');
     await page.locator('[data-action="export"]').click();

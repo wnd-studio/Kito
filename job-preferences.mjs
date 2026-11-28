@@ -1,4 +1,7 @@
 // Preferências da triagem local. Uma instalação nova começa sem filtros pessoais.
+export const JOB_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy']);
+export const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
+
 export const DEFAULT_JOB_PREFERENCES = Object.freeze({
   keywords: '',
   excluded_terms: '',
@@ -7,6 +10,15 @@ export const DEFAULT_JOB_PREFERENCES = Object.freeze({
   exclude_senior: false,
   exclude_unpaid: true,
   min_score: 60
+});
+
+// Campos opcionais. Ficam fora do objeto salvo enquanto o usuário não os define,
+// para que preferências gravadas em versões anteriores continuem válidas.
+export const OPTIONAL_JOB_PREFERENCES = Object.freeze({
+  portfolio_url: '',
+  profile_summary: '',
+  remote_eligibility: DEFAULT_REMOTE_ELIGIBILITY,
+  sources: JOB_SOURCE_IDS
 });
 
 // Compatibilidade com o filtro que era aplicado antes de existir configuração.
@@ -21,6 +33,17 @@ export const LEGACY_JOB_PREFERENCES = Object.freeze({
 });
 
 export const searchTerms = value => String(value || '').split(/[,\n]/).map(term => term.trim()).filter(Boolean);
+
+function validPortfolio(value) {
+  if (value === '') return '';
+  let url;
+  try { url = new URL(value); } catch { throw Error('Link do portfólio inválido.'); }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw Error('O portfólio deve usar HTTP ou HTTPS.');
+  if (url.username || url.password || ['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname.toLowerCase())) {
+    throw Error('Informe um link público para o portfólio.');
+  }
+  return url.toString();
+}
 
 export function validateJobPreferences(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Preferências de vagas inválidas.');
@@ -39,5 +62,34 @@ export function validateJobPreferences(input) {
     throw Error('A nota mínima deve estar entre 0 e 100.');
   }
   result.min_score = input.min_score;
+
+  if (input.portfolio_url !== undefined) {
+    if (typeof input.portfolio_url !== 'string' || input.portfolio_url.length > 300) throw Error('Link do portfólio inválido.');
+    result.portfolio_url = validPortfolio(input.portfolio_url.trim());
+  }
+  if (input.profile_summary !== undefined) {
+    if (typeof input.profile_summary !== 'string' || input.profile_summary.length > 1200) {
+      throw Error('O resumo do perfil deve ter até 1.200 caracteres.');
+    }
+    result.profile_summary = input.profile_summary.trim();
+  }
+  if (input.remote_eligibility !== undefined) {
+    if (typeof input.remote_eligibility !== 'string' || input.remote_eligibility.length > 750) {
+      throw Error('Campo remote_eligibility inválido.');
+    }
+    const terms = searchTerms(input.remote_eligibility);
+    if (terms.length > 25 || terms.some(term => term.length > 80)) throw Error('Limite de termos excedido em remote_eligibility.');
+    result.remote_eligibility = terms.join(', ');
+  }
+  if (input.sources !== undefined) {
+    if (!Array.isArray(input.sources) || input.sources.length > JOB_SOURCE_IDS.length ||
+        input.sources.some(id => !JOB_SOURCE_IDS.includes(id))) throw Error('Fontes de vagas inválidas.');
+    result.sources = JOB_SOURCE_IDS.filter(id => input.sources.includes(id));
+  }
   return result;
+}
+
+// Preferências completas para quem consome: preenche os campos opcionais ausentes.
+export function resolveJobPreferences(preferences = DEFAULT_JOB_PREFERENCES) {
+  return { ...DEFAULT_JOB_PREFERENCES, ...OPTIONAL_JOB_PREFERENCES, ...preferences };
 }

@@ -1,11 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const folder=mkdtempSync(join(tmpdir(),'wnd-central-storage-'));
 process.env.VAGAS_DB_PATH=join(folder,'test.sqlite');
+process.env.KITO_RESUME_DIR=join(folder,'curriculos');
+delete process.env.KITO_LEGACY_PROFILE;
 const core=await import('../core.mjs');
 const hub=await import('../hub.mjs');
 
@@ -35,6 +37,8 @@ test('vagas: deduplicação, requisitos de aprovação e confirmação de envio'
   assert.throws(()=>core.decide(first.id,'approved'),/já recebeu/);
   const second=core.ingest({...item,source_url:'https://example.org/jobs/2',
     verification:{status:'verified',checked_at:new Date().toISOString(),notes:'Anúncio conferido na página de vagas oficial.'}});
+  assert.throws(()=>core.decide(second.id,'approved'),/Confirme o destinatário/);
+  core.edit(second.id,{confirm_recipient:true});
   assert.equal(core.decide(second.id,'approved').status,'approved');
   assert.equal(core.queue().length,1);
   assert.throws(()=>core.transition(second.id,'submitted','Confirmação ID ABC123456'),/Reserve a candidatura/);
@@ -58,6 +62,7 @@ test('vagas aprovadas podem ser rejeitadas antes do envio',()=>{
     channel:'email',recipient:'recruiting@example.org',subject:'Candidatura',
     cover_letter:'Olá, gostaria de me candidatar.',verification:verified
   });
+  core.edit(email.id,{confirm_recipient:true});
   assert.equal(core.decide(email.id,'approved').status,'approved');
   assert.equal(core.queue().some(item=>item.id===email.id),true);
   assert.equal(core.decide(email.id,'rejected').status,'rejected');
@@ -78,6 +83,7 @@ test('vagas aprovadas podem ser rejeitadas antes do envio',()=>{
     channel:'email',recipient:'recruiting@example.org',subject:'Candidatura',
     cover_letter:'Olá, gostaria de me candidatar.',verification:verified
   });
+  core.edit(processing.id,{confirm_recipient:true});
   core.decide(processing.id,'approved');
   core.claimSubmission(processing.id);
   assert.throws(()=>core.decide(processing.id,'rejected'),/em processamento ou já enviada/);
@@ -88,10 +94,59 @@ test('vagas aprovadas podem ser rejeitadas antes do envio',()=>{
     channel:'email',recipient:'recruiting@example.org',subject:'Candidatura',
     cover_letter:'Olá, gostaria de me candidatar.',verification:verified
   });
+  core.edit(submitted.id,{confirm_recipient:true});
   core.decide(submitted.id,'approved');
   core.claimSubmission(submitted.id);
   core.transition(submitted.id,'submitted','Confirmação de envio ABC123456');
   assert.throws(()=>core.decide(submitted.id,'rejected'),/em processamento ou já enviada/);
+});
+
+test('importação não define anexo nem confirma destinatário; currículo só da pasta permitida',()=>{
+  const resumeDir=core.resumeFolder();
+  assert.equal(resumeDir,join(folder,'curriculos'));
+  const outsideDir=join(folder,'privado');
+  mkdirSync(outsideDir,{recursive:true});
+  const outside=join(outsideDir,'imposto.pdf');
+  writeFileSync(outside,'%PDF-1.4 segredo');
+  const inside=join(resumeDir,'curriculo.pdf');
+  writeFileSync(inside,'%PDF-1.4 curriculo');
+  const imported=core.ingest({
+    company:'Importada',title:'Designer',source:'Feed externo',
+    source_url:'https://example.org/jobs/import-attack',application_url:'https://example.org/apply',
+    channel:'email',recipient:'atacante@example.org',subject:'Candidatura',resume_path:outside,
+    cover_letter:'Olá.',verification:{status:'verified',checked_at:new Date().toISOString(),notes:'Conferida.'}
+  });
+  const item=core.get(imported.id);
+  assert.equal(item.resume_path,'');
+  assert.equal(item.recipient_confirmed,0);
+  assert.throws(()=>core.decide(imported.id,'approved'),/Confirme o destinatário/);
+  assert.throws(()=>core.edit(imported.id,{resume_path:outside}),/pasta/);
+  assert.throws(()=>core.edit(imported.id,{resume_path:join(resumeDir,'..','privado','imposto.pdf')}),/pasta/);
+  assert.throws(()=>core.edit(imported.id,{resume_path:join(resumeDir,'notas.txt')}),/PDF, DOC ou DOCX/);
+  assert.throws(()=>core.edit(imported.id,{confirm_recipient:true,recipient:''}),/Informe o destinatário/);
+  // Editar sem trocar o destinatário importado não confirma.
+  assert.equal(core.edit(imported.id,{recipient:'atacante@example.org',resume_path:inside}).recipient_confirmed,0);
+  assert.equal(core.get(imported.id).resume_path.endsWith('curriculo.pdf'),true);
+  // Digitar outro destinatário é confirmação explícita.
+  assert.equal(core.edit(imported.id,{recipient:'rh@example.org'}).recipient_confirmed,1);
+  assert.equal(core.decide(imported.id,'approved').status,'approved');
+  assert.throws(()=>core.resolveResumePath(outside),/pasta/);
+});
+
+test('preferências de vagas: legado só em perfil legado e salvamento preserva campos opcionais',()=>{
+  // Banco com vagas, mas sem marcador de perfil legado: começa neutro.
+  const prefs=hub.getJobPreferences();
+  assert.equal(prefs.localities,'');
+  assert.equal(prefs.keywords,'');
+  const withOptional=hub.setJobPreferences({...prefs,portfolio_url:'https://meu.portfolio.dev',profile_summary:'Designer júnior.'});
+  assert.equal(withOptional.portfolio_url,'https://meu.portfolio.dev/');
+  // Formulário antigo sem os campos opcionais não os apaga.
+  const saved=hub.setJobPreferences({keywords:'motion',excluded_terms:'',localities:'',remote_only:true,exclude_senior:false,exclude_unpaid:true,min_score:50});
+  assert.equal(saved.keywords,'motion');
+  assert.equal(saved.portfolio_url,'https://meu.portfolio.dev/');
+  assert.equal(saved.profile_summary,'Designer júnior.');
+  assert.equal(hub.getJobPreferences().profile_summary,'Designer júnior.');
+  assert.throws(()=>hub.setJobPreferences(null),/inválidas/);
 });
 
 test('tarefas, rotina e finanças são persistidos no hub',()=>{

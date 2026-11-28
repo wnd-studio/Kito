@@ -1,8 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { mkdirSync, existsSync, copyFileSync, writeFileSync } from 'node:fs';
-import { join, dirname, resolve, basename } from 'node:path';
+import { mkdirSync, existsSync, copyFileSync, writeFileSync, realpathSync, statSync } from 'node:fs';
+import { join, dirname, resolve, basename, extname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 
 export const root = dirname(fileURLToPath(import.meta.url));
 export const dbPath = process.env.VAGAS_DB_PATH || join(root, 'data', 'vagas.sqlite');
@@ -64,6 +65,49 @@ if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.
 }
 if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.name === 'desktop_notified_at')) {
   db.exec('ALTER TABLE opportunities ADD COLUMN desktop_notified_at TEXT');
+}
+// Destinatários vindos de importação precisam de confirmação explícita do usuário.
+if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.name === 'recipient_confirmed')) {
+  db.exec('ALTER TABLE opportunities ADD COLUMN recipient_confirmed INTEGER NOT NULL DEFAULT 0');
+}
+
+// Destaques da triagem (por que a vaga combina) guardados em JSON próprio.
+if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.name === 'match_highlights')) {
+  db.exec("ALTER TABLE opportunities ADD COLUMN match_highlights TEXT NOT NULL DEFAULT ''");
+}
+function serializeHighlights(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
+  const clean = key => (Array.isArray(input[key]) ? input[key] : [])
+    .filter(entry => typeof entry === 'string' && entry.trim())
+    .map(entry => entry.trim().slice(0, 120)).slice(0, 12);
+  const highlights = clean('highlights'), matched_keywords = clean('matched_keywords');
+  return highlights.length || matched_keywords.length ? JSON.stringify({ highlights, matched_keywords }) : '';
+}
+
+const RESUME_TYPES = new Set(['.pdf', '.doc', '.docx']);
+// Currículos só podem ser anexados ou copiados a partir desta pasta.
+// Assim, uma vaga importada não consegue apontar para outro arquivo do computador.
+export function resumeFolder() {
+  const folder = resolve(process.env.KITO_RESUME_DIR || join(homedir(), 'Documents', 'Kito', 'Curriculos'));
+  try { mkdirSync(folder, { recursive: true }); } catch { /* a validação abaixo informa o problema */ }
+  return folder;
+}
+export function resolveResumePath(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) throw Error('Informe o arquivo do currículo.');
+  const folder = resumeFolder();
+  const candidate = isAbsolute(value) ? resolve(value) : resolve(folder, value);
+  if (!RESUME_TYPES.has(extname(candidate).toLowerCase())) throw Error('O currículo precisa ser um PDF, DOC ou DOCX.');
+  if (!existsSync(candidate)) throw Error(`Currículo não encontrado. Coloque o arquivo na pasta ${folder}.`);
+  let real, realFolder;
+  try { real = realpathSync(candidate); realFolder = realpathSync(folder); }
+  catch { throw Error(`Não foi possível acessar o currículo. Use um arquivo da pasta ${folder}.`); }
+  const inside = relative(realFolder, real);
+  if (!inside || inside.startsWith('..') || isAbsolute(inside)) {
+    throw Error(`Por segurança, o currículo precisa estar na pasta ${folder}.`);
+  }
+  if (!statSync(real).isFile()) throw Error('O currículo indicado não é um arquivo.');
+  return real;
 }
 
 const now = () => new Date().toISOString();
@@ -132,12 +176,15 @@ export function ingest(data) {
   const verified_at=data.verification?.status==='verified' && val(data.verification?.notes) && !isNaN(Date.parse(data.verification?.checked_at)) ? new Date(data.verification.checked_at).toISOString():null;
   if (data.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(data.deadline)) throw Error('Prazo deve ser AAAA-MM-DD.');
   const at=now();
+  // Importações e o cadastro manual nunca definem anexo: só o usuário escolhe o
+  // currículo pela edição. O destinatário importado fica pendente de confirmação.
+  data = { ...data, resume_path: '' };
   db.prepare(`INSERT INTO opportunities
-    (id,company,title,source,source_url,application_url,location,contract_type,compensation,requirements,match_reason,description,verified_at,verification_notes,deadline,channel,recipient,subject,cover_letter,resume_path,resume_notes,created_at,updated_at,match_score)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    (id,company,title,source,source_url,application_url,location,contract_type,compensation,requirements,match_reason,description,verified_at,verification_notes,deadline,channel,recipient,subject,cover_letter,resume_path,resume_notes,created_at,updated_at,match_score,match_highlights)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       id,company,title,val(data.source,150),source_url,application_url,location,val(data.contract_type,100),val(data.compensation,200),
       val(data.requirements),val(data.match_reason),val(data.description),verified_at,val(data.verification?.notes,2000),data.deadline||null,channel,
-      val(data.recipient,320),val(data.subject,300),val(data.cover_letter,16000),val(data.resume_path,1000),val(data.resume_notes,2000),at,at,matchScore);
+      val(data.recipient,320),val(data.subject,300),val(data.cover_letter,16000),val(data.resume_path,1000),val(data.resume_notes,2000),at,at,matchScore,serializeHighlights(data.match_highlights));
   event(id, 'imported', `Origem: ${val(data.source,150) || 'não informada'}`);
   return {id,created:true};
 }
@@ -147,12 +194,37 @@ export function edit(id, fields) {
   if (!item) throw Error('Oportunidade inexistente.');
   if (item.status!=='pending_review') throw Error('Candidatura decidida. Conteúdo bloqueado.');
   const entries=Object.entries(fields||{}).filter(([k])=>changes.has(k));
-  if (!entries.length) throw Error('Nenhuma alteração válida.');
-  for (const [key,value] of entries) {
+  const confirm=fields?.confirm_recipient===true;
+  if (!entries.length && !confirm) throw Error('Nenhuma alteração válida.');
+  const prepared=entries.map(([key,value])=>{
     if (key==='recipient' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw Error('E-mail do destinatário inválido.');
-    db.prepare(`UPDATE opportunities SET ${key}=?,updated_at=? WHERE id=?`).run(val(value, key==='cover_letter'?16000:2000), now(),id);
+    // Currículos salvos antes da pasta dedicada continuam editáveis: o caminho
+    // inalterado só é validado na aprovação e no envio.
+    if (key==='resume_path') {
+      const raw=val(value,1000);
+      if (!raw) return [key,''];
+      if (raw===item.resume_path) return [key,item.resume_path];
+      return [key,resolveResumePath(raw)];
+    }
+    return [key, val(value, key==='cover_letter'?16000:2000)];
+  });
+  let confirmed=Boolean(item.recipient_confirmed);
+  const recipientEntry=prepared.find(([key])=>key==='recipient');
+  // Digitar outro destinatário é uma confirmação do usuário; manter o importado exige confirm_recipient.
+  if (recipientEntry && recipientEntry[1]!==item.recipient) confirmed=Boolean(recipientEntry[1]);
+  const finalRecipient=recipientEntry?recipientEntry[1]:item.recipient;
+  if (confirm) {
+    if (!finalRecipient) throw Error('Informe o destinatário antes de confirmar.');
+    confirmed=true;
   }
-  event(id,'edited',entries.map(([k])=>k).join(', '));
+  if (!finalRecipient) confirmed=false;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const [key,value] of prepared) db.prepare(`UPDATE opportunities SET ${key}=?,updated_at=? WHERE id=?`).run(value,now(),id);
+    db.prepare('UPDATE opportunities SET recipient_confirmed=?,updated_at=? WHERE id=?').run(confirmed?1:0,now(),id);
+    db.exec('COMMIT');
+  } catch(error) { db.exec('ROLLBACK'); throw error; }
+  event(id,'edited',[...prepared.map(([k])=>k),...(confirm?['recipient_confirmed']:[])].join(', '));
   return get(id);
 }
 
@@ -173,6 +245,8 @@ export function decide(id, decision) {
     if (!item.cover_letter.trim()) throw Error('Escreva a apresentação antes de aprovar.');
     if (item.deadline && item.deadline < new Date().toISOString().slice(0,10)) throw Error('Prazo expirado.');
     if (item.channel==='email' && (!item.recipient || !item.subject)) throw Error('Informe destinatário e assunto para envio por e-mail.');
+    if (item.channel==='email' && !item.recipient_confirmed) throw Error('Confirme o destinatário e o anexo antes de aprovar o envio por e-mail.');
+    if (item.channel==='email' && item.resume_path) resolveResumePath(item.resume_path);
   }
   const updated=db.prepare('UPDATE opportunities SET status=?,decided_at=?,updated_at=? WHERE id=? AND status=?')
     .run(decision,now(),now(),id,item.status);
@@ -357,8 +431,7 @@ export function packet(id) {
   writeFileSync(join(folder,'candidatura.json'),JSON.stringify(fields,null,2),'utf8');
   writeFileSync(join(folder,'apresentacao.txt'),`${item.subject}\n\n${item.cover_letter}\n`,'utf8');
   if(item.resume_path) {
-    const file=resolve(item.resume_path);
-    if (!existsSync(file)) throw Error('Currículo referenciado não encontrado no computador.');
+    const file=resolveResumePath(item.resume_path);
     copyFileSync(file,join(folder,basename(file)));
   }
   event(id,'packet_created',folder);

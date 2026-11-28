@@ -3,14 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#141615">
+  <meta name="theme-color" content="#f2f2f7">
   <meta name="description" content="Kito — seu dia, num lugar só. Tarefas, vagas, finanças e rotina.">
   <meta name="csrf-token" content="%%CSRF%%">
   <title>Kito · Hoje</title>
   <link rel="icon" href="/kito-mark.png" type="image/png">
-  <link rel="stylesheet" href="/style.css">
-  <link rel="stylesheet" href="/liquid.css">
-  <link rel="stylesheet" href="/professional.css">
   <link rel="stylesheet" href="/kito.css">
   <script src="/app.js" defer></script>
 </head>
@@ -22,22 +19,22 @@
         <span class="brand-type">kito<span class="brand-sub">SEU DIA, NUM LUGAR SÓ.</span></span>
       </a>
       <div class="nav-area">
-        <p class="nav-label">ESPAÇO DE TRABALHO</p>
+        <p class="nav-label">Espaço de trabalho</p>
         <nav class="nav-list" id="primary-nav">
-          <a href="#overview" data-view="overview" data-tip="Hoje" class="nav-link active" title="Hoje"><span class="nav-icon" data-icon="overview"></span><span>Hoje</span></a>
+          <a href="#overview" data-view="overview" data-tip="Hoje" class="nav-link active" title="Hoje"><span class="nav-icon" data-icon="today"></span><span>Hoje</span></a>
           <a href="#vagas" data-view="vagas" data-tip="Vagas & propostas" class="nav-link" title="Vagas & propostas"><span class="nav-icon" data-icon="briefcase"></span><span>Vagas & propostas</span><span class="nav-count" id="nav-pending" hidden>0</span></a>
-          <a href="#correio" data-view="correio" data-tip="Correio" class="nav-link" title="Correio"><span class="nav-icon" data-icon="inbox"></span><span>Correio</span><span class="nav-count" id="nav-mail-unread" hidden>0</span></a>
-          <a href="#tasks" data-view="tasks" data-tip="Tarefas" class="nav-link" data-module="tasks" title="Tarefas"><span class="nav-icon" data-icon="check"></span><span>Tarefas</span></a>
-          <a href="#routine" data-view="routine" data-tip="Rotina" class="nav-link" data-module="routine" title="Rotina"><span class="nav-icon" data-icon="calendar"></span><span>Rotina</span></a>
+          <a href="#correio" data-view="correio" data-tip="Correio" class="nav-link" title="Correio"><span class="nav-icon" data-icon="mail"></span><span>Correio</span><span class="nav-count" id="nav-mail-unread" hidden>0</span></a>
+          <a href="#tasks" data-view="tasks" data-tip="Tarefas" class="nav-link" data-module="tasks" title="Tarefas"><span class="nav-icon" data-icon="checklist"></span><span>Tarefas</span></a>
+          <a href="#routine" data-view="routine" data-tip="Rotina" class="nav-link" data-module="routine" title="Rotina"><span class="nav-icon" data-icon="repeat"></span><span>Rotina</span></a>
           <a href="#finance" data-view="finance" data-tip="Finanças" class="nav-link" data-module="finance" title="Finanças"><span class="nav-icon" data-icon="wallet"></span><span>Finanças</span></a>
-          <a href="#spaces" data-view="spaces" data-tip="Espaços" class="nav-link" title="Espaços"><span class="nav-icon" data-icon="overview"></span><span>Espaços</span></a>
+          <a href="#spaces" data-view="spaces" data-tip="Espaços" class="nav-link" title="Espaços"><span class="nav-icon" data-icon="folder"></span><span>Espaços</span></a>
         </nav>
         <div class="custom-spaces" id="space-nav" aria-label="Espaços personalizados"></div>
-        <p class="nav-label nav-label-bottom">FERRAMENTAS</p>
+        <p class="nav-label nav-label-bottom">Ferramentas</p>
         <nav class="nav-list">
           <a href="#pc" data-view="pc" data-tip="Meu PC" class="nav-link" data-module="pc" title="Meu PC"><span class="nav-icon" data-icon="monitor"></span><span>Meu PC</span></a>
           <a href="#shortcuts" data-view="shortcuts" data-tip="Atalhos" class="nav-link" data-module="shortcuts" title="Atalhos"><span class="nav-icon" data-icon="link"></span><span>Atalhos</span></a>
-          <a href="#settings" data-view="settings" data-tip="Configurações" class="nav-link" title="Configurações"><span class="nav-icon" data-icon="settings"></span><span>Configurações</span></a>
+          <a href="#settings" data-view="settings" data-tip="Configurações" class="nav-link" title="Configurações"><span class="nav-icon" data-icon="gear"></span><span>Configurações</span></a>
         </nav>
       </div>
       <div class="sidebar-footer">
@@ -61,7 +58,7 @@
       <main id="main-content" tabindex="-1" aria-live="polite">
         <div class="initial-loading"><div class="loading-bar"></div><p>Preparando o seu dia...</p></div>
       </main>
-      <footer class="main-footer"><span><span class="footer-dot"></span> KITO · LOCAL</span><span id="footer-sync">Dados locais · SQLite</span></footer>
+      <footer class="main-footer"><span><span class="footer-dot"></span> Kito · dados neste computador</span><span id="footer-sync">Dados locais · SQLite</span></footer>
     </div>
   </div>
 
