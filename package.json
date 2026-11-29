@@ -1,6 +1,6 @@
 {
   "name": "wnd-vagas",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -31,6 +31,8 @@
       "job-search.mjs",
       "job-sources/**/*",
       "job-preferences.mjs",
+      "job-terms.mjs",
+      "automation.mjs",
       "hub.mjs",
       "banking.mjs",
       "bank-insights.mjs",
