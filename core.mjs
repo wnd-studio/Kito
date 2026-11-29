@@ -71,6 +71,16 @@ if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.
   db.exec('ALTER TABLE opportunities ADD COLUMN recipient_confirmed INTEGER NOT NULL DEFAULT 0');
 }
 
+// Funil depois do envio: etapa da candidatura e cobrança de retorno.
+for (const [column, definition] of [
+  ['stage', "TEXT NOT NULL DEFAULT ''"], ['stage_at', 'TEXT'],
+  ['follow_up_at', 'TEXT'], ['follow_ups', 'INTEGER NOT NULL DEFAULT 0'],
+  ['last_follow_up_at', 'TEXT'], ['follow_up_notified_at', 'TEXT']
+]) {
+  if (!db.prepare('PRAGMA table_info(opportunities)').all().some(c => c.name === column)) {
+    db.exec(`ALTER TABLE opportunities ADD COLUMN ${column} ${definition}`);
+  }
+}
 // Diagnóstico de cada busca (por que vagas ficaram de fora), em JSON.
 if (!db.prepare('PRAGMA table_info(runs)').all().some(column => column.name === 'details')) {
   db.exec("ALTER TABLE runs ADD COLUMN details TEXT NOT NULL DEFAULT ''");
@@ -325,6 +335,91 @@ export function transition(id, status, evidence) {
     status==='submitted'?null:val(evidence,2000),now(),id);
   event(id,status,val(evidence,2000));return get(id);
 }
+// ───── Funil e cobrança ─────
+// Etapas de uma candidatura já enviada. '' (vazio) = aguardando resposta.
+export const STAGES = Object.freeze(['', 'replied', 'interview', 'offer', 'closed']);
+const STAGE_LABELS = { '': 'Aguardando resposta', replied: 'Empresa respondeu', interview: 'Entrevista', offer: 'Proposta', closed: 'Encerrada' };
+export const FOLLOW_UP_DAYS = 7;
+export const MAX_FOLLOW_UPS = 2;
+const addDays = (iso, days) => new Date(Date.parse(iso) + days * 86400000).toISOString();
+
+// Vaga de formulário: o usuário finaliza no site e confirma aqui. Só existe depois da
+// aprovação individual (needs_action nasce de decide → approved).
+export function markApplied(id) {
+  const item=get(id);
+  if (!item) throw Error('Oportunidade inexistente.');
+  if (item.status!=='needs_action' || item.channel==='email' || !item.decided_at) {
+    throw Error('Só candidaturas aprovadas para inscrição no site podem ser marcadas como enviadas.');
+  }
+  const at=now();
+  const result=db.prepare(`UPDATE opportunities SET status='submitted',submitted_at=?,submission_ref=?,last_error=NULL,
+    stage='',stage_at=?,follow_up_at=?,updated_at=? WHERE id=? AND status='needs_action'`)
+    .run(at,'Inscrição concluída no site da vaga, confirmada pelo usuário.',at,addDays(at,FOLLOW_UP_DAYS),at,id);
+  if (!result.changes) throw Error('O estado da candidatura mudou. Atualize a lista.');
+  event(id,'submitted','Inscrição concluída no site da vaga, confirmada pelo usuário.');
+  return get(id);
+}
+
+export function setStage(id, stage) {
+  if (!STAGES.includes(stage)) throw Error('Etapa inválida.');
+  const item=get(id);
+  if (!item) throw Error('Oportunidade inexistente.');
+  if (item.status!=='submitted') throw Error('A etapa só vale para candidaturas enviadas.');
+  if (item.stage===stage) return item;
+  db.prepare('UPDATE opportunities SET stage=?,stage_at=?,updated_at=? WHERE id=?').run(stage,now(),now(),id);
+  event(id,'stage',STAGE_LABELS[stage]);
+  return get(id);
+}
+
+// Data em que a cobrança fica sugerida (padrão: 7 dias após o envio ou a última cobrança).
+export function followUpDueAt(item) {
+  if (!item || item.status!=='submitted' || item.stage!=='' || (item.follow_ups||0)>=MAX_FOLLOW_UPS) return null;
+  if (item.follow_up_at) return item.follow_up_at;
+  const base=item.last_follow_up_at || item.submitted_at;
+  return base ? addDays(base,FOLLOW_UP_DAYS) : null;
+}
+
+export function recordFollowUp(id, how='elsewhere') {
+  if (!['email','elsewhere'].includes(how)) throw Error('Forma de cobrança inválida.');
+  const item=get(id);
+  if (!item) throw Error('Oportunidade inexistente.');
+  if (item.status!=='submitted') throw Error('Só candidaturas enviadas podem ser cobradas.');
+  const at=now();
+  db.prepare(`UPDATE opportunities SET follow_ups=follow_ups+1,last_follow_up_at=?,follow_up_at=?,follow_up_notified_at=NULL,updated_at=? WHERE id=?`)
+    .run(at,addDays(at,FOLLOW_UP_DAYS),at,id);
+  event(id,'follow_up',how==='email'?'Cobrança enviada pelo Gmail.':'Cobrança feita fora do Kito, registrada pelo usuário.');
+  return get(id);
+}
+
+export function snoozeFollowUp(id, days) {
+  const n=Number(days);
+  if (!Number.isInteger(n) || n<1 || n>30) throw Error('Escolha entre 1 e 30 dias.');
+  const item=get(id);
+  if (!item || item.status!=='submitted') throw Error('Candidatura enviada não encontrada.');
+  const at=now();
+  db.prepare('UPDATE opportunities SET follow_up_at=?,follow_up_notified_at=NULL,updated_at=? WHERE id=?').run(addDays(at,n),at,id);
+  event(id,'follow_up_snoozed',`Lembrar de novo em ${n} ${n===1?'dia':'dias'}.`);
+  return get(id);
+}
+
+// Candidaturas com cobrança vencida (aguardando resposta, menos de 2 cobranças).
+export function dueFollowUps(at=new Date()) {
+  const limit=at.toISOString();
+  return db.prepare("SELECT * FROM opportunities WHERE status='submitted' AND stage='' AND follow_ups<? ORDER BY submitted_at ASC")
+    .all(MAX_FOLLOW_UPS).filter(item => { const due=followUpDueAt(item); return due && due<=limit; });
+}
+export function markFollowUpNotified(ids, at=new Date()) {
+  const stmt=db.prepare('UPDATE opportunities SET follow_up_notified_at=? WHERE id=?');
+  for (const id of ids) stmt.run(at.toISOString(),id);
+}
+
+export function funnelStats() {
+  const rows=db.prepare("SELECT stage, COUNT(*) AS count FROM opportunities WHERE status='submitted' GROUP BY stage").all();
+  const counts=Object.fromEntries(STAGES.map(stage => [stage || 'waiting', 0]));
+  for (const row of rows) counts[row.stage || 'waiting']=row.count;
+  return { submitted: rows.reduce((sum,row) => sum+row.count,0), ...counts };
+}
+
 export function markNotified(id) {
   if (!get(id)) throw Error('Oportunidade inexistente.');
   db.prepare('UPDATE opportunities SET notified_at=?,updated_at=? WHERE id=?').run(now(),now(),id);
@@ -415,7 +510,12 @@ export function mailLinks() {
 }
 export function markMailReplyNotified(id, messageId) {
   const result=db.prepare('UPDATE mail_links SET last_notified_message_id=? WHERE opportunity_id=? AND last_notified_message_id<>?').run(messageId,id,messageId);
-  if (result.changes) event(id, 'mail_reply', `Nova resposta no Gmail (${messageId}).`);
+  if (result.changes) {
+    event(id, 'mail_reply', `Nova resposta no Gmail (${messageId}).`);
+    // Resposta do recrutador avança o funil sozinha (só de "aguardando" para "respondeu").
+    const moved=db.prepare("UPDATE opportunities SET stage='replied',stage_at=?,updated_at=? WHERE id=? AND status='submitted' AND stage=''").run(now(),now(),id);
+    if (moved.changes) event(id,'stage','Empresa respondeu (detectado no Gmail).');
+  }
   return Boolean(result.changes);
 }
 export function acknowledgeMailReply(id) {

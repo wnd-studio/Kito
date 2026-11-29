@@ -147,7 +147,7 @@ export function setJobPreferences(value) {
 }
 
 // Automação em segundo plano (executada pelo aplicativo Windows, ver automation.mjs).
-const DEFAULT_AUTOMATION=Object.freeze({ daily_search:true, search_time:'07:00', routine_reminders:true });
+const DEFAULT_AUTOMATION=Object.freeze({ daily_search:true, search_time:'07:00', routine_reminders:true, follow_up_reminders:true });
 const TIME=/^([01]\d|2[0-3]):[0-5]\d$/;
 function readPreference(key, fallback) {
   const stored=db.prepare('SELECT value FROM hub_preferences WHERE key=?').get(key)?.value;
@@ -162,14 +162,14 @@ export function getAutomation() {
   const stored=readPreference('automation', {});
   const result={ ...DEFAULT_AUTOMATION };
   if (typeof stored?.daily_search==='boolean') result.daily_search=stored.daily_search;
-  if (typeof stored?.routine_reminders==='boolean') result.routine_reminders=stored.routine_reminders;
+  for (const key of ['routine_reminders','follow_up_reminders']) if (typeof stored?.[key]==='boolean') result[key]=stored[key];
   if (typeof stored?.search_time==='string' && TIME.test(stored.search_time)) result.search_time=stored.search_time;
   return result;
 }
 export function setAutomation(value) {
   if (!value || typeof value!=='object' || Array.isArray(value)) throw Error('Configuração de automação inválida.');
   const next=getAutomation();
-  for (const key of ['daily_search','routine_reminders']) {
+  for (const key of ['daily_search','routine_reminders','follow_up_reminders']) {
     if (value[key]===undefined) continue;
     if (typeof value[key]!=='boolean') throw Error(`Campo ${key} deve ser verdadeiro ou falso.`);
     next[key]=value[key];

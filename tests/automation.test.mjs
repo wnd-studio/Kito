@@ -100,7 +100,7 @@ test('configuração é validada e respeita desligar', async () => {
   assert.throws(() => hub.setAutomation({ search_time: '7h' }), /Horário/);
   assert.throws(() => hub.setAutomation({ daily_search: 'sim' }), /verdadeiro ou falso/);
   assert.deepEqual(hub.setAutomation({ search_time: '06:30', routine_reminders: false }),
-    { daily_search: true, search_time: '06:30', routine_reminders: false });
+    { daily_search: true, search_time: '06:30', routine_reminders: false, follow_up_reminders: true });
   hub.setAutomation({ daily_search: false });
   hub.addRoutine({ title: 'Água', time: '08:00' });
   let searched = false;

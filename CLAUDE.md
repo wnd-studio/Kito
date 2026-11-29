@@ -66,6 +66,7 @@ Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem d
 ## Invariantes de segurança (não quebrar)
 
 - **Candidatura só é enviada após aprovação individual** (`decide` → `approved`). Nenhuma automação aprova.
+- Cobrança de retorno também nunca é enviada sozinha: o aviso só sugere; o usuário revisa o texto e clica para enviar.
 - Envio de candidatura: `claimSubmission` reserva o registro (`submitting`) com um Message-ID antes do `send`. Falha ambígua vira "incerta" e é conciliada por Message-ID (`reconcileSentEmails`), **nunca** reenviada automaticamente.
 - `gmail.request` não repete `POST /messages/send` após 401.
 - Avisos de nova vaga ao próprio e-mail também reservam Message-ID antes do envio (`claimJobAlert`).
@@ -77,6 +78,7 @@ Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem d
 ## Pontos de atenção (levantados em 28/11/2026)
 
 - Entrevista inicial: `public/onboarding.js` (usa os globais de `app.js`) → `POST /api/onboarding` → `completeOnboarding` em `hub.mjs` (valida tudo, grava numa transação). Abre quando `getProfile().onboarded` é falso; bancos com dados contam como já entrevistados. O teste de UI percorre a entrevista num banco novo.
+- Funil: candidatura enviada tem `stage` ('' aguardando, replied, interview, offer, closed). Resposta detectada no Gmail move para replied (`markMailReplyNotified`). Vaga de formulário vira enviada por `markApplied` (só de needs_action, após aprovação). Cobrança: sugerida 7 dias após envio/última cobrança, no máximo 2 (`followUpDueAt`); aviso diário às 9h em `automation.mjs`; envio pelo Gmail só por clique, como resposta na conversa vinculada (`POST /api/opportunities/:id/follow-up` com `how:'email'`).
 - Diagnóstico da busca: `runSearch` registra o motivo de cada exclusão (`REASONS`) e salva em `runs.details`; o histórico e a faixa da busca automática abrem esses detalhes.
 - Versões: toda atualização sobe o patch em `package.json`/`package-lock.json`, vira tag `vX.Y.Z` e release no GitHub com `Kito Setup X.Y.Z.exe` e `Kito X.Y.Z.exe` (`npm run build:win`). Arquivo novo importado pelo app precisa entrar em `build.files` (o teste `build-files` acusa).
 - Automação (busca diária e lembretes) só roda no aplicativo Windows (`desktop/main.mjs`), não em `npm start`. Estado em `hub_preferences` (`automation`, `automation_state`).

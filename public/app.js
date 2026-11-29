@@ -189,7 +189,14 @@ const localDay = () => {const d=new Date();return `${d.getFullYear()}-${String(d
 const percent = (n,max) => max?Math.round(n/max*100):0;
 const button = (label, action, iconName='plus', cls='button primary') => `<button class="${cls}" data-action="${action}">${icon(iconName,16)}<span>${label}</span></button>`;
 const empty = (heading,description,act='',label='') => `<div class="empty-state"><span class="empty-art">${icon('spark',24)}</span><h3>${heading}</h3><p>${description}</p>${act?button(label,act,'plus','button subtle'):''}</div>`;
-const statusBadge = status => `<span class="status status-${escapeHTML(status)}"><span></span>${statuses[status]||'Sem status'}</span>`;
+// Etapas do funil depois do envio ('' = aguardando resposta). Ver STAGES em core.mjs.
+const STAGES = [['','Aguardando resposta'],['replied','Respondeu'],['interview','Entrevista'],['offer','Proposta'],['closed','Encerrada']];
+const stageLabel = stage => STAGES.find(([id])=>id===(stage||''))?.[1]||'Aguardando resposta';
+const statusBadge = (status,stage='') => status==='submitted'&&stage
+  ? `<span class="status status-stage-${escapeHTML(stage)}"><span></span>${stageLabel(stage)}</span>`
+  : `<span class="status status-${escapeHTML(status)}"><span></span>${statuses[status]||'Sem status'}</span>`;
+const daysSince = iso => Math.max(0,Math.floor((Date.now()-Date.parse(iso))/86400000));
+const followUpDue = j => j.status==='submitted'&&j.follow_up_due_at&&Date.parse(j.follow_up_due_at)<=Date.now();
 const note = label => `<span class="tiny-note">${label}</span>`;
 // Contagem com singular/plural: plural(1,'conversa','conversas') → "1 conversa".
 const plural = (n, one, many) => `${Number(n)||0} ${Number(n)===1?one:many}`;
@@ -346,7 +353,7 @@ async function load({silent=false,forceRender=false}={}) {
   const {hub:hubResult,jobs:jobsResult,pc:pcResult,activity:activityResult,bank:bankResult,finance:financeResult,financeSelected}=result;
   const before=silent?JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview]):null;
   if(hubResult.status==='fulfilled')state.hub=hubResult.value;
-  if(jobsResult.status==='fulfilled'){state.jobs=jobsResult.value.items;state.counts=Object.fromEntries(jobsResult.value.stats.map(s=>[s.status,s.count]));state.resumeFolder=jobsResult.value.resume_folder||'';}
+  if(jobsResult.status==='fulfilled'){state.jobs=jobsResult.value.items;state.funnel=jobsResult.value.funnel||null;state.counts=Object.fromEntries(jobsResult.value.stats.map(s=>[s.status,s.count]));state.resumeFolder=jobsResult.value.resume_folder||'';}
   if(pcResult?.status==='fulfilled')state.pc=pcResult.value;
   if(activityResult.status==='fulfilled')state.activity=activityResult.value;
   if(bankResult.status==='fulfilled')state.banking=bankResult.value;
@@ -609,7 +616,7 @@ function jobRow(j,compact=false){
   const meta=`${text(j.company)}${place?`<span class="middle-dot">·</span>${escapeHTML(place)}`:''}${!compact&&j.source?`<span class="middle-dot">·</span>${escapeHTML(j.source)}`:''}${compact&&score!==null?`<span class="job-match"><span class="middle-dot">·</span>${score}/100 aderência</span>`:''}`;
   const chipsMarkup=highlights.length?`<span class="job-highlights">${highlights.map(h=>`<span class="job-highlight">${escapeHTML(h)}</span>`).join('')}</span>`:'';
   const scoreMarkup=!compact&&score!==null?`<span class="job-score ${toneClass(scoreTone(score))}" title="Aderência estimada">${ringMeter(score,{tone:scoreTone(score),size:28,stroke:3.5,label:`${score} de 100`})}<span>${score}/100 aderência</span></span>`:'';
-  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${statusBadge(j.status)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
+  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${statusBadge(j.status,j.stage)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
 }
 function taskRow(t,compact=false){const overdue=!t.done&&t.due_date&&t.due_date.slice(0,10)<localDay();return `<div class="task-row ${t.done?'completed':''} ${overdue?'task-overdue':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-task" data-id="${t.id}" ${t.done?'checked':''}><span class="task-line"><strong>${text(t.title)}</strong><small>${overdue?'Atrasada · ':''}${t.due_date?fmtDate(t.due_date):'Sem prazo'}${t.priority==='high'?' · Prioridade alta':''}</small></span></label>${compact?'':`<button data-action="delete-task" data-id="${t.id}" class="quiet-icon" aria-label="Excluir tarefa ${escapeHTML(t.title)}" title="Excluir tarefa">${icon('trash',16)}</button>`}</div>`;}
 function routineRow(r,compact=false){return `<div class="task-row ${r.done?'completed':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="task-line"><strong>${text(r.title)}</strong><small>${r.time||'Sem horário'}</small></span></label>${compact?'':`<button data-action="delete-routine" data-id="${r.id}" class="quiet-icon" aria-label="Excluir ${escapeHTML(r.title)}" title="Excluir atividade">${icon('trash',16)}</button>`}</div>`;}
@@ -707,7 +714,16 @@ function overviewView(){
 }
 function filteredJobs(){
   const query=state.jobSearch.trim().toLocaleLowerCase('pt-BR');
-  return state.jobs.filter(j=>(state.jobFilter==='all'||(state.jobFilter==='internship'?isInternship(j):j.status===state.jobFilter))&&`${j.company||''} ${j.title||''} ${j.source||''} ${j.requirements||''}`.toLocaleLowerCase('pt-BR').includes(query))
+  const matchesFilter=j=>{
+    const f=state.jobFilter;
+    if(f==='all')return true;
+    if(f==='internship')return isInternship(j);
+    // Filtros do funil: "stage:interview", "stage:waiting" e "follow-up" (cobrança vencida).
+    if(f==='follow-up')return followUpDue(j);
+    if(f.startsWith('stage:'))return j.status==='submitted'&&(j.stage||'waiting')===f.slice(6);
+    return j.status===f;
+  };
+  return state.jobs.filter(j=>matchesFilter(j)&&`${j.company||''} ${j.title||''} ${j.source||''} ${j.requirements||''}`.toLocaleLowerCase('pt-BR').includes(query))
     .sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
 }
 function jobResultsMarkup(jobs){
@@ -746,10 +762,24 @@ function autoSearchNote(){
   return `<div class="auto-search-note ${paused?'is-warning':''} ${a.daily_search?'':'is-off'}" role="status">${icon('clock',15)}<span><strong>${status}</strong>${detail?`<small>${escapeHTML(detail)}</small>`:''}</span>${a.daily_search&&a.last_search?.status==='ok'?'<button type="button" class="auto-search-action" data-action="last-auto-run">Detalhes</button>':''}<button type="button" class="auto-search-action" data-action="go-automation">${a.daily_search&&!paused?'Ajustar':paused?'Definir áreas':'Ligar'}</button></div>`;
 }
 
+// Acompanhamento: funil das candidaturas enviadas e as que pedem cobrança.
+function funnelPanel(){
+  const f=state.funnel;if(!f?.submitted)return '';
+  const steps=[['submitted','Enviadas',f.submitted],['stage:replied','Responderam',f.replied],['stage:interview','Entrevista',f.interview],['stage:offer','Proposta',f.offer]];
+  const due=state.jobs.filter(followUpDue).sort((a,b)=>Date.parse(a.submitted_at)-Date.parse(b.submitted_at));
+  const stepMarkup=steps.map(([filter,label,count],i)=>`${i?`<span class="funnel-arrow" aria-hidden="true">${icon('chevron',14)}</span>`:''}<button type="button" class="funnel-step ${state.jobFilter===filter?'is-active':''} ${count?'':'is-empty'}" data-action="job-filter" data-filter="${filter}" aria-pressed="${state.jobFilter===filter}"><strong>${count}</strong><span>${label}</span></button>`).join('');
+  const dueRows=due.slice(0,3).map(j=>`<div class="follow-up-row"><div><strong>${escapeHTML(j.title)}</strong><small>${escapeHTML(j.company)} · enviada há ${plural(daysSince(j.submitted_at),'dia','dias')}${j.follow_ups?` · ${j.follow_ups}ª cobrança feita`:''}</small></div><div class="follow-up-actions"><button type="button" class="button outline small-button" data-action="snooze-follow-up" data-id="${j.id}" title="Lembrar de novo em 3 dias">Depois</button><button type="button" class="button primary small-button" data-action="follow-up" data-id="${j.id}">Cobrar</button></div></div>`).join('');
+  return `<section class="panel funnel-panel" aria-label="Acompanhamento das candidaturas">
+    <div class="funnel-head"><h2>Acompanhamento</h2>${f.closed?`<button type="button" class="funnel-closed" data-action="job-filter" data-filter="stage:closed">${plural(f.closed,'encerrada','encerradas')}</button>`:''}</div>
+    <div class="funnel-steps">${stepMarkup}</div>
+    ${due.length?`<div class="follow-up-list"><h3>${icon('clock',15)} Hora de cobrar <span>${due.length}</span></h3>${dueRows}${due.length>3?`<button type="button" class="follow-up-more" data-action="job-filter" data-filter="follow-up">Ver todas (${due.length})</button>`:''}</div>`:''}
+  </section>`;
+}
+
 function jobsView(){
   const filters=[['all','Todas'],['pending_review','Para revisar'],['internship','Estágios'],['approved','Aprovadas'],['submitting','Processando'],['needs_action','Ação necessária'],['failed','Falhas'],['submitted','Enviadas'],['rejected','Rejeitadas']];
   const filtered=filteredJobs();
-  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}${autoSearchNote()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
+  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}${autoSearchNote()}${funnelPanel()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
 }
 
 const mailDate = value => {
@@ -1279,6 +1309,7 @@ function settingsView(){
       <label class="settings-row"><span><strong>Buscar vagas todo dia</strong><small>${escapeHTML(automation.daily_search?lastSearchText(automation.last_search)||'A primeira busca acontece no próximo horário.':'Desligado. Use o botão Buscar vagas quando quiser.')}</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="daily_search" ${automation.daily_search?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
       <label class="settings-row settings-row-nested" ${automation.daily_search?'':'hidden'}><span><strong>Horário da busca</strong><small>Você recebe um aviso no Windows com as vagas novas.</small></span><input type="time" class="settings-time" data-action="automation-time" value="${escapeHTML(automation.search_time)}" required></label>
       <label class="settings-row"><span><strong>Lembretes da rotina</strong><small>Aviso no Windows na hora de cada atividade com horário, se ainda não estiver marcada.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="routine_reminders" ${automation.routine_reminders?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
+      <label class="settings-row"><span><strong>Lembrete de cobrança</strong><small>Aviso no Windows quando uma candidatura passa 7 dias sem resposta.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="follow_up_reminders" ${automation.follow_up_reminders!==false?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
       <label class="settings-row"><span><strong>Iniciar com o Windows</strong><small>${startupSupported?'Recomendado: mantém a busca e os lembretes funcionando sem abrir a janela.':'Disponível na versão instalada do aplicativo para Windows.'}</small></span><input type="checkbox" class="switch-input" data-action="toggle-startup" ${startup?.enabled?'checked':''} ${startupSupported?'':'disabled'}><span class="switch-ui" aria-hidden="true"></span></label>
     </div>
     <p class="panel-description automation-footnote">Candidaturas aprovadas por você continuam sendo enviadas por e-mail e as respostas dos recrutadores são verificadas automaticamente. Nenhuma candidatura é enviada sem sua aprovação.</p>
@@ -1463,6 +1494,19 @@ function addDialog(kind, data=null){
   openDialog(title,kind.startsWith('bank-')?'OPEN FINANCE':kind==='finance-edit'||kind==='budget'?'FINANÇAS':'ADICIONAR',`<form data-form="${kind}" ${kind==='finance-edit'?`data-id="${escapeHTML(data.id)}"`:''} class="dialog-form">${content}${kind==='bank-credentials'&&!window.wndBank?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
   if(kind==='space-item')$('#block-kind').dispatchEvent(new Event('change',{bubbles:true}));
 }
+// Etapa da candidatura enviada e situação da cobrança, no detalhe da vaga.
+function stageMarkup(j){
+  const due=followUpDue(j);
+  const next=j.follow_up_due_at&&!due?new Date(j.follow_up_due_at):null;
+  const followInfo=(j.stage||'')!==''?''
+    :due?`<div class="follow-up-callout">${icon('clock',16)}<span><strong>Sem resposta há ${plural(daysSince(j.last_follow_up_at||j.submitted_at),'dia','dias')}.</strong> Uma mensagem curta costuma trazer retorno.</span><button type="button" class="button primary small-button" data-action="follow-up" data-id="${j.id}">Cobrar</button></div>`
+    :next?`<p class="follow-up-next">Se não houver resposta, lembro de cobrar em ${fmtDate(localDayOf(next))}.</p>`
+    :(j.follow_ups||0)>=2?'<p class="follow-up-next">Você já cobrou duas vezes. Se não houver retorno, marque como encerrada.</p>':'';
+  return `<section class="job-stage" aria-label="Etapa da candidatura"><h3>Em que pé está?</h3>
+    <div class="stage-options" role="group" aria-label="Etapa da candidatura">${STAGES.map(([id,label])=>`<button type="button" class="stage-option ${(j.stage||'')===id?'is-active':''}" data-action="set-stage" data-id="${j.id}" data-stage="${id}" aria-pressed="${(j.stage||'')===id}">${label}</button>`).join('')}</div>
+    ${followInfo}</section>`;
+}
+const localDayOf = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function jobDetail(id){
   const j=state.jobs.find(j=>j.id===id);if(!j)return toast('Oportunidade não encontrada.','error');
   const editable=j.status==='pending_review';
@@ -1488,8 +1532,26 @@ function jobDetail(id){
   const form=editable?`<form data-form="opportunity" data-id="${j.id}" class="dialog-form job-form"><label class="form-field"><span>Apresentação personalizada</span><textarea rows="8" name="cover_letter" placeholder="Apresentação a ser revisada antes de aprovar">${escapeHTML(j.cover_letter)}</textarea></label><div class="two-fields">${field('Assunto do e-mail','subject','','text',false,`value="${escapeHTML(j.subject)}"`)}${field('Destinatário (se envio por e-mail)','recipient','','email',false,`value="${escapeHTML(j.recipient)}"`)}</div>${recipientNote}<label class="form-field"><span>Currículo</span><input name="resume_path" type="text" placeholder="curriculo.pdf" value="${escapeHTML(j.resume_outside_folder?j.resume_path:(j.resume_name||j.resume_path||''))}"><small>${resumeHelp}</small></label><label class="form-field"><span>Ajustes no currículo</span><textarea rows="2" name="resume_notes">${escapeHTML(j.resume_notes)}</textarea></label><div class="form-actions split-actions"><div><button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar</button>${deleteAction}</div><div><button class="button outline" type="submit">Salvar alterações</button><button class="button primary" type="button" data-action="approve-job" data-id="${j.id}">${icon('check',16)} Aprovar</button></div></div></form>`:`<section class="read-only-letter"><h3>Apresentação preparada</h3><p>${j.cover_letter?escapeHTML(j.cover_letter).replaceAll('\n','<br>'):'Nenhuma apresentação cadastrada.'}</p>${j.resume_name||j.resume_path?`<div class="spec-row"><span>Currículo</span><strong>${text(j.resume_name||j.resume_path)}</strong></div>`:''}${j.channel==='email'&&j.recipient?`<div class="spec-row"><span>Destinatário</span><strong>${text(j.recipient)}</strong></div>`:''}</section><div class="form-actions">${j.status==='approved'?button('Preparar arquivos','packet-job','download'):''}${canReject?`<button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar vaga</button>`:''}${!['submitting','submitted'].includes(j.status)?deleteAction:''}<button class="button outline" data-action="close-dialog">Fechar</button></div>`;
   const links=`<div class="job-links">${sourceUrl?`<a href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer">Anúncio original ${icon('external',14)}</a>`:''}${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" target="_blank" rel="noopener noreferrer" class="${j.channel==='email'?'':'job-apply-link'}">${j.channel==='email'?'Página da oportunidade':'Candidatar-se no site'} ${icon('external',14)}</a>`:''}</div>`;
   const disclaimer=j.channel==='email'?'Ao aprovar, você confirma destinatário e anexo. Depois disso o Gmail conectado envia a apresentação e o currículo. Se estiver desconectado, a candidatura fica na fila.':'Após aprovação, use o link de inscrição para enviar sua candidatura pelo site da vaga.';
-  openDialog(j.title.toString(),`${j.company} · ${statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status)}${links}</div>${why}<div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${j.requirements?`<section class="job-description"><h3>Requisitos</h3><p>${text(j.requirements)}</p></section>`:''}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes)}</div>`:''}${j.status==='needs_action'&&applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} Abrir inscrição</a>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
+  openDialog(j.title.toString(),`${j.company} · ${j.status==='submitted'&&j.stage?stageLabel(j.stage):statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status,j.stage)}${links}</div>${j.status==='submitted'?stageMarkup(j):''}${j.status==='needs_action'&&j.channel!=='email'?`<div class="job-apply-steps">${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} 1. Abrir inscrição</a>`:''}<button type="button" class="button outline" data-action="mark-applied" data-id="${j.id}">${icon('check',16)} 2. Já me candidatei</button></div>`:j.status==='needs_action'&&applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} Abrir inscrição</a>`:''}${why}<div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${j.requirements?`<section class="job-description"><h3>Requisitos</h3><p>${text(j.requirements)}</p></section>`:''}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes)}</div>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
   $('#dialog').dataset.jobId=id;
+}
+// Cobrança: rascunho revisável. Pelo Gmail só com a conversa da candidatura e clique do usuário;
+// sem Gmail, o texto é copiado e o usuário marca como cobrada.
+async function followUpDialog(id){
+  const j=state.jobs.find(job=>job.id===id);if(!j)return toast('Candidatura não encontrada.','error');
+  let draft;
+  try{draft=await api(`/api/opportunities/${encodeURIComponent(id)}/follow-up`);}
+  catch(error){return toast(error.message,'error');}
+  const via=draft.gmail?'Vai como resposta na conversa com a empresa no seu Gmail.':draft.threadId?'Conecte o Gmail em Correio para enviar daqui, ou copie o texto.':'Esta candidatura foi feita pelo site. Copie o texto e envie pelo canal da vaga (e-mail do recrutador, LinkedIn ou formulário).';
+  const actions=draft.gmail
+    ?`<button type="button" class="button outline" data-action="record-follow-up" data-id="${j.id}">Já cobrei por outro canal</button><button type="button" class="button primary" data-action="send-follow-up" data-id="${j.id}">${icon('mail',16)} Enviar pelo Gmail</button>`
+    :`<button type="button" class="button outline" data-action="copy-follow-up">${icon('note',16)} Copiar texto</button><button type="button" class="button primary" data-action="record-follow-up" data-id="${j.id}">${icon('check',16)} Marcar como cobrada</button>`;
+  openDialog(`Cobrar ${j.company}`,'ACOMPANHAMENTO',`<div class="follow-up-dialog">
+    <p class="follow-up-context">${escapeHTML(j.title)} · enviada há ${plural(daysSince(j.submitted_at),'dia','dias')}${j.follow_ups?` · ${j.follow_ups}ª cobrança já feita`:''}</p>
+    ${!draft.gmail?`<div class="spec-row"><span>Assunto sugerido</span><strong>${escapeHTML(draft.subject)}</strong></div>`:''}
+    <label class="form-field"><span>Mensagem${draft.language==='en'?' (em inglês, como o anúncio)':''}</span><textarea id="follow-up-message" rows="10" maxlength="16000">${escapeHTML(draft.body)}</textarea><small>${escapeHTML(via)} Revise antes de enviar.</small></label>
+    <div class="form-actions split-actions"><div><button type="button" class="button outline" data-action="snooze-follow-up" data-id="${j.id}">Lembrar em 3 dias</button></div><div>${actions}</div></div>
+  </div>`);
 }
 // Confirmação obrigatória antes de aprovar um envio por e-mail: destinatário e anexo em destaque.
 function confirmEmailApplication(job, values){
@@ -1847,10 +1909,57 @@ document.addEventListener('click',async event=>{
     return;
   }
   if(action==='job-filter'){
-    state.jobFilter=target.dataset.filter;
+    // Clicar de novo numa etapa do funil já ativa volta para "Todas".
+    const funnelToggle=target.classList.contains('funnel-step')&&state.jobFilter===target.dataset.filter;
+    state.jobFilter=funnelToggle?'all':target.dataset.filter;
     $$('.filter').forEach(el=>{const selected=el.dataset.filter===state.jobFilter;el.classList.toggle('selected',selected);el.setAttribute('aria-pressed',String(selected));});
-    updateJobResults();return;
+    $$('.funnel-step').forEach(el=>{const selected=el.dataset.filter===state.jobFilter;el.classList.toggle('is-active',selected);el.setAttribute('aria-pressed',String(selected));});
+    updateJobResults();
+    if(!target.classList.contains('filter'))main.querySelector('.job-table')?.scrollIntoView({block:'nearest',behavior:'smooth'});
+    return;
   }
+  if(action==='follow-up')return followUpDialog(target.dataset.id);
+  if(action==='snooze-follow-up')return withBusy(target,async()=>{
+    await api(`/api/opportunities/${encodeURIComponent(target.dataset.id)}/snooze`,{days:3});
+    await load({forceRender:true});
+    toast('Combinado: lembro de novo em 3 dias.');
+  });
+  if(action==='mark-applied')return withBusy(target,async()=>{
+    await api(`/api/opportunities/${encodeURIComponent(target.dataset.id)}/applied`,{});
+    closeDialog();
+    await load({forceRender:true});
+    toast('Candidatura marcada como enviada. Em 7 dias eu lembro de cobrar um retorno.');
+  });
+  if(action==='set-stage')return withBusy(target,async()=>{
+    const id=target.dataset.id,stage=target.dataset.stage;
+    await api(`/api/opportunities/${encodeURIComponent(id)}/stage`,{stage});
+    await load({forceRender:true});
+    jobDetail(id);
+    toast(`Etapa: ${stageLabel(stage)}.`);
+  });
+  if(action==='copy-follow-up'){
+    const area=$('#follow-up-message');
+    try{await navigator.clipboard.writeText(area.value);toast('Texto copiado. Cole na mensagem para a empresa.');}
+    catch{area.select();toast('Selecione e copie o texto (Ctrl+C).','error');}
+    return;
+  }
+  if(action==='record-follow-up')return withBusy(target,async()=>{
+    const id=target.dataset.id;
+    await api(`/api/opportunities/${encodeURIComponent(id)}/follow-up`,{how:'elsewhere'});
+    closeDialog();
+    await load({forceRender:true});
+    toast('Cobrança registrada. Se não houver resposta, lembro de novo em 7 dias.');
+  });
+  if(action==='send-follow-up')return withBusy(target,async()=>{
+    const id=target.dataset.id;
+    const message=$('#follow-up-message').value.trim();
+    if(!message)throw Error('Escreva a mensagem antes de enviar.');
+    if(!await confirmKito('Enviar esta cobrança pelo Gmail, como resposta na conversa com a empresa?'))return;
+    await api(`/api/opportunities/${encodeURIComponent(id)}/follow-up`,{how:'email',message});
+    closeDialog();
+    await load({forceRender:true});
+    toast('Cobrança enviada pelo Gmail.');
+  });
   if(action==='bank-direction'){
     state.bankDirection=target.dataset.direction;
     $$('.bank-direction-filter',main).forEach(el=>{
@@ -1958,6 +2067,7 @@ document.addEventListener('change',async e=>{
       const a=state.hub.automation;
       toast(payload.search_time?`Busca diária marcada para ${a.search_time}.`:
         t.dataset.key==='daily_search'?(a.daily_search?`Busca diária ligada às ${a.search_time}.`:'Busca diária desligada.'):
+        t.dataset.key==='follow_up_reminders'?(a.follow_up_reminders?'Lembrete de cobrança ligado.':'Lembrete de cobrança desligado.'):
         (a.routine_reminders?'Lembretes da rotina ligados.':'Lembretes da rotina desligados.'));
     });
   }

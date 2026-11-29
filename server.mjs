@@ -2,12 +2,13 @@ import http from 'node:http';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath } from './core.mjs';
+import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath, markApplied, setStage, recordFollowUp, snoozeFollowUp, followUpDueAt, funnelStats } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { searchJobs } from './job-search.mjs';
+import { followUpDraft } from './application-prep.mjs';
 
 let PORT = Number(process.env.VAGAS_PORT ?? 4517);
 const HOST = '127.0.0.1';
@@ -188,6 +189,7 @@ function presentOpportunity(item) {
     resume_name: item.resume_path ? basename(item.resume_path) : '',
     resume_outside_folder: resumeOutside,
     match_highlights: parseHighlights(rawHighlights),
+    follow_up_due_at: followUpDueAt(item),
     requires_recipient_confirmation: requiresConfirmation };
 }
 const server=http.createServer(async(req,res)=>{
@@ -226,7 +228,15 @@ const server=http.createServer(async(req,res)=>{
     }
     if (req.method==='GET' && url.pathname==='/api/opportunities') return json(res,200,{
       items:list({status:url.searchParams.get('status')||'',search:url.searchParams.get('q')||''}).map(presentOpportunity),
-      stats:stats(), resume_folder:resumeFolder()});
+      stats:stats(), funnel:funnelStats(), resume_folder:resumeFolder()});
+    const followUpDraftRoute=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/follow-up$/);
+    if (req.method==='GET' && followUpDraftRoute) {
+      const item=get(followUpDraftRoute[1]);
+      if (!item || item.status!=='submitted') return json(res,404,{error:'Candidatura enviada não encontrada.'});
+      const link=mailLinks().find(entry => entry.opportunity_id===item.id);
+      return json(res,200,{ ...followUpDraft(item,{ name:getProfile().name }), threadId:link?.thread_id||'',
+        gmail:Boolean(link && gmail?.status().authorized), follow_ups:item.follow_ups, due_at:followUpDueAt(item) });
+    }
     if (req.method==='GET' && url.pathname==='/api/activity') return json(res,200,{events:recentEvents(),runs:recentRuns()});
     if (req.method==='GET' && url.pathname==='/api/hub') return json(res,200,getHub(url.searchParams.get('day')||new Date().toISOString().slice(0,10)));
     if (req.method==='GET' && url.pathname==='/api/pc') return json(res,200,getPc());
@@ -317,6 +327,27 @@ const server=http.createServer(async(req,res)=>{
         if(action==='delete') return json(res,200,{ok:true,...({tasks:deleteTask,routines:deleteRoutine,transactions:deleteTransaction,shortcuts:deleteShortcut})[module](id)});
         if(module==='tasks') return json(res,200,{ok:true,...toggleTask(id,!!data.done)});
         if(module==='routines') return json(res,200,{ok:true,...routineDay(id,data.day,!!data.done)});
+      }
+      // Funil: inscrição feita no site, etapa, cobrança e adiamento da cobrança.
+      const funnelAction=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/(applied|stage|follow-up|snooze)$/);
+      if(funnelAction){
+        const [,id,action]=funnelAction;
+        if(action==='applied')return json(res,200,{ok:true,item:presentOpportunity(markApplied(id))});
+        if(action==='stage')return json(res,200,{ok:true,item:presentOpportunity(setStage(id,String(data.stage??'')))});
+        if(action==='snooze')return json(res,200,{ok:true,item:presentOpportunity(snoozeFollowUp(id,data.days))});
+        if(data.how==='email'){
+          // Envio só por clique do usuário, na conversa já vinculada à candidatura.
+          const item=get(id);
+          if(!item || item.status!=='submitted')throw Error('Candidatura enviada não encontrada.');
+          const link=mailLinks().find(entry => entry.opportunity_id===id);
+          if(!link)throw Error('Esta candidatura não tem conversa no Gmail. Cobre pelo canal da vaga e marque como cobrada.');
+          const message=String(data.message||'').trim();
+          if(!message || message.length>16000)throw Error('Escreva a mensagem de cobrança (até 16.000 caracteres).');
+          const sent=await requireGmail().reply(link.thread_id,message);
+          if(!sent.id || !sent.threadId)throw Error('O Gmail não confirmou o envio. Confira em Enviados antes de repetir.');
+          return json(res,200,{ok:true,sent:true,item:presentOpportunity(recordFollowUp(id,'email'))});
+        }
+        return json(res,200,{ok:true,item:presentOpportunity(recordFollowUp(id,'elsewhere'))});
       }
       const opportunityAction=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/(edit|approve|reject|packet|delete)$/);
       if(opportunityAction){

@@ -6,6 +6,7 @@ import { getAutomation, getAutomationState, patchAutomationState, routinesForDay
 
 const RETRY_MS = 30 * 60000;          // nova tentativa após falha de rede
 const REMINDER_WINDOW_MIN = 60;       // lembrete só vale até 1 h depois do horário
+const FOLLOW_UP_HOUR = 9;             // aviso de cobrança só a partir das 9h
 
 export const localDay = (date = new Date()) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -46,7 +47,7 @@ let ticking = false;
 
 // notify({ kind, title, body, view }) é fornecido pelo aplicativo Windows.
 // search e pendingJobs podem ser trocados nos testes.
-export async function automationTick({ now = new Date(), notify = () => {}, search, pendingJobs, markJobsNotified } = {}) {
+export async function automationTick({ now = new Date(), notify = () => {}, search, pendingJobs, markJobsNotified, dueFollowUps: dueFollowUpsFn, markFollowUpNotified: markFollowUpsFn } = {}) {
   if (ticking) return { skipped: true };
   ticking = true;
   const result = { reminders: 0, search: null };
@@ -66,6 +67,21 @@ export async function automationTick({ now = new Date(), notify = () => {}, sear
         }
       }
       result.reminders = due.length;
+    }
+
+    // Cobrança: um aviso por dia, a partir das 9h, resumindo as candidaturas sem resposta.
+    if (settings.follow_up_reminders && minutesNow(now) >= FOLLOW_UP_HOUR * 60) {
+      const core = await import('./core.mjs');
+      const due = (dueFollowUpsFn || core.dueFollowUps)(now)
+        .filter(item => !item.follow_up_notified_at || localDay(new Date(item.follow_up_notified_at)) !== day);
+      if (due.length) {
+        (markFollowUpsFn || core.markFollowUpNotified)(due.map(item => item.id), now);
+        const first = due[0];
+        notify(due.length === 1
+          ? { kind: 'follow_up', title: `Hora de cobrar: ${first.company}`, body: `${first.title} · sem resposta desde o envio. Abra o Kito para revisar a mensagem.`, view: 'vagas' }
+          : { kind: 'follow_up', title: `${due.length} candidaturas sem resposta`, body: `${due.slice(0, 2).map(item => item.company).join(', ')}${due.length > 2 ? ` e mais ${due.length - 2}` : ''}. Hora de cobrar um retorno.`, view: 'vagas' });
+      }
+      result.followUps = due.length;
     }
 
     if (dailySearchDue(now, settings, getAutomationState())) {
