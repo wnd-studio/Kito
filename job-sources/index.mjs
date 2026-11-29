@@ -1,5 +1,7 @@
-// Adaptadores das fontes públicas de vagas. Cada adaptador consulta uma única API JSON
+// Adaptadores das fontes públicas de vagas. Cada adaptador consulta uma API JSON ou feed RSS
 // (sem chave), valida o formato e devolve vagas normalizadas. Falhas ficam isoladas por fonte.
+// apiEvidence: a listagem oficial da própria fonte serve de evidência quando a página do
+// anúncio não pode ser lida automaticamente (bloqueio antirrobô, redirecionamento, JavaScript).
 export const USER_AGENT = 'Kito-Desktop';
 const API_TIMEOUT_MS = 25000;
 
@@ -42,19 +44,54 @@ function salaryRange(min, max, currency = 'USD', period = '') {
   return `${symbol} ${range}${per}`;
 }
 
-async function getJson(fetchImpl, url) {
+async function request(fetchImpl, url, accept) {
   let response;
   try {
     response = await fetchImpl(url, {
-      headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
+      headers: { Accept: accept, 'User-Agent': USER_AGENT },
       redirect: 'error', signal: AbortSignal.timeout(API_TIMEOUT_MS)
     });
   } catch {
     throw new SourceError('Fonte indisponível ou sem resposta.');
   }
   if (!response.ok) throw new SourceError(`Fonte de vagas indisponível (HTTP ${response.status}).`);
+  return response;
+}
+
+async function getJson(fetchImpl, url) {
+  const response = await request(fetchImpl, url, 'application/json');
   try { return await response.json(); }
   catch { throw new SourceError('A fonte retornou dados inválidos.'); }
+}
+
+async function getText(fetchImpl, url, accept) {
+  const response = await request(fetchImpl, url, accept);
+  try { return await response.text(); }
+  catch { throw new SourceError('A fonte retornou dados inválidos.'); }
+}
+
+// Feeds RSS: lê cada <item> sem dependência externa. Conteúdo vem escapado
+// (&lt;p&gt;) ou em CDATA; os dois casos viram texto puro.
+const xmlDecode = value => String(value || '').replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, '$1')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
+export function rssItems(xml) {
+  return [...String(xml || '').matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map(([, body]) => {
+    const field = name => {
+      const match = body.match(new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'i'));
+      return match ? xmlDecode(match[1]).trim() : '';
+    };
+    return { title: field('title'), link: field('link') || field('guid'), region: field('region'), type: field('type'),
+      category: field('category'), skills: field('skills'), description: field('description'), pubDate: field('pubDate') };
+  });
+}
+
+// Sem parâmetros de rastreio no link salvo.
+function cleanLink(value) {
+  try {
+    const url = new URL(String(value || ''));
+    for (const key of [...url.searchParams.keys()]) if (/^utm_/i.test(key)) url.searchParams.delete(key);
+    return url.href;
+  } catch { return ''; }
 }
 
 export const SOURCES = [
@@ -99,7 +136,8 @@ export const SOURCES = [
     }
   },
   {
-    id: 'remoteok', name: 'Remote OK', hosts: ['remoteok.com', 'www.remoteok.com'], cooldownMs: 30 * 60000,
+    // As páginas do Remote OK costumam bloquear leitura automática; a API basta como evidência.
+    id: 'remoteok', name: 'Remote OK', hosts: ['remoteok.com', 'www.remoteok.com'], cooldownMs: 30 * 60000, apiEvidence: true,
     async list(fetchImpl) {
       const data = await getJson(fetchImpl, 'https://remoteok.com/api');
       if (!Array.isArray(data)) throw new SourceError('A fonte retornou dados inválidos.');
@@ -125,6 +163,81 @@ export const SOURCES = [
         compensation: salaryRange(job.salaryMin, job.salaryMax, job.salaryCurrency, job.salaryPeriod),
         description: plainText(job.jobDescription || job.jobExcerpt).slice(0, 8000),
         tags: list(job.jobIndustry).slice(0, 15), posted_at: isoDate(job.pubDate)
+      }));
+    }
+  },
+  {
+    // Busca por palavra-chave: cada termo do usuário vira uma consulta (até 6).
+    // tagMatch: categorias da Himalayas são cargos ("Motion Designer"), não áreas amplas.
+    id: 'himalayas', name: 'Himalayas', hosts: ['himalayas.app'], cooldownMs: 30 * 60000, apiEvidence: true, tagMatch: true,
+    async list(fetchImpl, { terms = [] } = {}) {
+      const queries = terms.slice(0, 6);
+      const urls = queries.length
+        ? queries.map(term => `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(term)}&limit=20`)
+        : ['https://himalayas.app/jobs/api?limit=20'];
+      const seen = new Set();
+      const jobs = [];
+      let failure = null;
+      let answered = 0;
+      for (const url of urls) {
+        let data;
+        try { data = await getJson(fetchImpl, url); }
+        catch (error) { failure = error; continue; }
+        if (!Array.isArray(data?.jobs)) { failure = new SourceError('A fonte retornou dados inválidos.'); continue; }
+        answered++;
+        for (const job of data.jobs) {
+          const link = cleanLink(job.guid || job.applicationLink);
+          if (!link || seen.has(link)) continue;
+          seen.add(link);
+          const places = list(job.locationRestrictions);
+          jobs.push({
+            title: text(job.title, 200), company: text(job.companyName, 200), url: link,
+            location: places.length ? places.join(', ').slice(0, 150) : 'Worldwide', remote: true,
+            contract_type: [text(job.employmentType, 60), ...list(job.seniority)].filter(Boolean).join(', ').slice(0, 100),
+            compensation: salaryRange(job.minSalary, job.maxSalary, job.currency || 'USD', job.salaryPeriod),
+            description: plainText(job.description || job.excerpt).slice(0, 8000),
+            tags: [...list(job.categories), ...list(job.parentCategories)].map(tag => tag.replace(/-/g, ' ')).slice(0, 15),
+            posted_at: isoDate(job.pubDate)
+          });
+        }
+      }
+      if (!answered && failure) throw failure;
+      return jobs;
+    }
+  },
+  {
+    id: 'weworkremotely', name: 'We Work Remotely', hosts: ['weworkremotely.com', 'www.weworkremotely.com'],
+    cooldownMs: 30 * 60000, apiEvidence: true,
+    async list(fetchImpl) {
+      const xml = await getText(fetchImpl, 'https://weworkremotely.com/remote-jobs.rss', 'application/rss+xml, application/xml');
+      if (!/<rss\b/i.test(xml)) throw new SourceError('A fonte retornou dados inválidos.');
+      return rssItems(xml).map(item => {
+        // O título do feed vem como "Empresa: Cargo".
+        const split = item.title.indexOf(': ');
+        const company = split > 0 ? item.title.slice(0, split) : '';
+        const title = split > 0 ? item.title.slice(split + 2) : item.title;
+        return {
+          title: text(title, 200), company: text(company, 200), url: cleanLink(item.link),
+          location: text(item.region, 150), remote: true, contract_type: text(item.type, 100) || 'Remoto', compensation: '',
+          description: plainText(item.description).slice(0, 8000),
+          tags: [item.category, ...item.skills.split(',')].map(tag => text(tag, 60)).filter(Boolean).slice(0, 15),
+          posted_at: isoDate(item.pubDate)
+        };
+      });
+    }
+  },
+  {
+    id: 'workingnomads', name: 'Working Nomads', hosts: ['www.workingnomads.com', 'workingnomads.com'],
+    cooldownMs: 30 * 60000, apiEvidence: true,
+    async list(fetchImpl) {
+      const data = await getJson(fetchImpl, 'https://www.workingnomads.com/api/exposed_jobs/');
+      if (!Array.isArray(data)) throw new SourceError('A fonte retornou dados inválidos.');
+      return data.map(job => ({
+        title: text(job.title, 200), company: text(job.company_name, 200), url: cleanLink(job.url),
+        location: text(job.location, 150), remote: true, contract_type: 'Remoto', compensation: '',
+        description: plainText(job.description).slice(0, 8000),
+        tags: [job.category_name, ...String(job.tags || '').split(',')].map(tag => text(tag, 60)).filter(Boolean).slice(0, 15),
+        posted_at: isoDate(job.pub_date)
       }));
     }
   }

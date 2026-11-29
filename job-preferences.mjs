@@ -1,5 +1,7 @@
 // Preferências da triagem local. Uma instalação nova começa sem filtros pessoais.
-export const JOB_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy']);
+export const JOB_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy', 'himalayas', 'weworkremotely', 'workingnomads']);
+// Fontes que existiam antes de known_sources. Preferências antigas só conheciam estas.
+const LEGACY_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy']);
 export const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
 
 export const DEFAULT_JOB_PREFERENCES = Object.freeze({
@@ -86,7 +88,28 @@ export function validateJobPreferences(input) {
         input.sources.some(id => !JOB_SOURCE_IDS.includes(id))) throw Error('Fontes de vagas inválidas.');
     result.sources = JOB_SOURCE_IDS.filter(id => input.sources.includes(id));
   }
+  if (input.known_sources !== undefined) {
+    if (!Array.isArray(input.known_sources) || input.known_sources.length > JOB_SOURCE_IDS.length * 2) {
+      throw Error('Fontes de vagas inválidas.');
+    }
+    // Ids de fontes removidas em versões futuras são ignorados, não recusados.
+    result.known_sources = JOB_SOURCE_IDS.filter(id => input.known_sources.includes(id));
+  }
   return result;
+}
+
+// Fonte nova entra ligada para quem já tinha escolhido fontes antes dela existir.
+// Fontes que o usuário desligou continuam desligadas. Devolve null se nada mudou.
+export function upgradeSources(preferences) {
+  if (!preferences || !Array.isArray(preferences.sources)) return null;
+  const known = Array.isArray(preferences.known_sources) ? preferences.known_sources : LEGACY_SOURCE_IDS;
+  const added = JOB_SOURCE_IDS.filter(id => !known.includes(id));
+  if (!added.length && Array.isArray(preferences.known_sources)) return null;
+  return {
+    ...preferences,
+    sources: JOB_SOURCE_IDS.filter(id => preferences.sources.includes(id) || added.includes(id)),
+    known_sources: [...JOB_SOURCE_IDS]
+  };
 }
 
 // Preferências completas para quem consome: preenche os campos opcionais ausentes.

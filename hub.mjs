@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { dbPath, canonicalUrl } from './core.mjs';
 import { BANK_CATEGORIES, bankInsights, classifyBankTransaction, transactionKind, financeOverview,
   categoryInfo, resolveCategoryName, standardExpenseCategory, standardIncomeCategory, monthOffset } from './bank-insights.mjs';
-import { DEFAULT_JOB_PREFERENCES, LEGACY_JOB_PREFERENCES, validateJobPreferences } from './job-preferences.mjs';
+import { DEFAULT_JOB_PREFERENCES, JOB_SOURCE_IDS, LEGACY_JOB_PREFERENCES, upgradeSources, validateJobPreferences } from './job-preferences.mjs';
 
 const db = new DatabaseSync(dbPath);
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
@@ -114,7 +114,10 @@ export function setOverviewLayout(value){
 function storedJobPreferences() {
   const stored=db.prepare("SELECT value FROM hub_preferences WHERE key='job_preferences'").get()?.value;
   if (!stored) return null;
-  try { return validateJobPreferences(JSON.parse(stored)); } catch { return null; /* versões antigas ou dados inválidos */ }
+  let preferences;
+  try { preferences = validateJobPreferences(JSON.parse(stored)); } catch { return null; /* versões antigas ou dados inválidos */ }
+  const upgraded = upgradeSources(preferences);
+  return upgraded ? saveJobPreferences(upgraded) : preferences;
 }
 function saveJobPreferences(preferences) {
   db.prepare("INSERT INTO hub_preferences(key,value) VALUES('job_preferences',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
@@ -137,8 +140,56 @@ export function setJobPreferences(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Preferências de vagas inválidas.');
   // Mescla com o que já está salvo: um formulário sem os campos opcionais novos
   // (portfólio, resumo, fontes) não apaga valores definidos antes.
-  const preferences=validateJobPreferences({ ...(storedJobPreferences() || {}), ...value });
-  return saveJobPreferences(preferences);
+  const next={ ...(storedJobPreferences() || {}), ...value };
+  // Quem salva a lista de fontes já viu todas as opções disponíveis nesta versão.
+  if (value.sources !== undefined) next.known_sources=[...JOB_SOURCE_IDS];
+  return saveJobPreferences(validateJobPreferences(next));
+}
+
+// Automação em segundo plano (executada pelo aplicativo Windows, ver automation.mjs).
+const DEFAULT_AUTOMATION=Object.freeze({ daily_search:true, search_time:'07:00', routine_reminders:true });
+const TIME=/^([01]\d|2[0-3]):[0-5]\d$/;
+function readPreference(key, fallback) {
+  const stored=db.prepare('SELECT value FROM hub_preferences WHERE key=?').get(key)?.value;
+  if (!stored) return fallback;
+  try { return JSON.parse(stored); } catch { return fallback; }
+}
+function writePreference(key, value) {
+  db.prepare('INSERT INTO hub_preferences(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value));
+  return value;
+}
+export function getAutomation() {
+  const stored=readPreference('automation', {});
+  const result={ ...DEFAULT_AUTOMATION };
+  if (typeof stored?.daily_search==='boolean') result.daily_search=stored.daily_search;
+  if (typeof stored?.routine_reminders==='boolean') result.routine_reminders=stored.routine_reminders;
+  if (typeof stored?.search_time==='string' && TIME.test(stored.search_time)) result.search_time=stored.search_time;
+  return result;
+}
+export function setAutomation(value) {
+  if (!value || typeof value!=='object' || Array.isArray(value)) throw Error('Configuração de automação inválida.');
+  const next=getAutomation();
+  for (const key of ['daily_search','routine_reminders']) {
+    if (value[key]===undefined) continue;
+    if (typeof value[key]!=='boolean') throw Error(`Campo ${key} deve ser verdadeiro ou falso.`);
+    next[key]=value[key];
+  }
+  if (value.search_time!==undefined) {
+    if (typeof value.search_time!=='string' || !TIME.test(value.search_time)) throw Error('Horário da busca inválido. Use HH:MM.');
+    next.search_time=value.search_time;
+  }
+  return writePreference('automation', next);
+}
+export function getAutomationState() {
+  const state=readPreference('automation_state', {});
+  return state && typeof state==='object' && !Array.isArray(state) ? state : {};
+}
+export function patchAutomationState(patch) {
+  return writePreference('automation_state', { ...getAutomationState(), ...patch });
+}
+export function routinesForDay(day) {
+  if(!validDate(day)) throw Error('Data inválida.');
+  return db.prepare('SELECT r.id,r.title,r.time, CASE WHEN d.day IS NULL THEN 0 ELSE 1 END AS done FROM hub_routines r LEFT JOIN hub_routine_days d ON d.routine_id=r.id AND d.day=? ORDER BY r.time, r.id').all(day);
 }
 
 export function getHub(day) {
@@ -154,7 +205,8 @@ export function getHub(day) {
   const sums=db.prepare('SELECT type,COALESCE(SUM(amount_cents),0) AS amount FROM hub_transactions WHERE occurred_on LIKE ? GROUP BY type').all(`${monthly}%`);
   const income=sums.find(x=>x.type==='income')?.amount||0, expense=sums.find(x=>x.type==='expense')?.amount||0;
   const modules=JSON.parse(db.prepare("SELECT value FROM hub_preferences WHERE key='modules'").get()?.value||'{"finance":true,"routine":true,"tasks":true,"pc":true,"shortcuts":true}');
-  return {tasks,routines,transactions,shortcuts,spaces,modules,job_preferences:getJobPreferences(),overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
+  const automation={...getAutomation(),last_search:getAutomationState().last_search||null};
+  return {tasks,routines,transactions,shortcuts,spaces,modules,job_preferences:getJobPreferences(),automation,overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
 }
 
 export function addSpace(d){

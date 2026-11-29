@@ -52,3 +52,13 @@ test('avaliação explica por que a vaga combina', () => {
   assert.match(rejected.reason, /telemarketing/);
   assert.deepEqual(rejected.highlights, []);
 });
+
+test('fontes novas entram ligadas para quem já tinha escolhido fontes, sem religar as desligadas', async () => {
+  const { upgradeSources, JOB_SOURCE_IDS } = await import('../job-preferences.mjs');
+  const old = { sources: ['remotive', 'jobicy'] };
+  const upgraded = upgradeSources(old);
+  assert.deepEqual(upgraded.sources, ['remotive', 'jobicy', 'himalayas', 'weworkremotely', 'workingnomads']);
+  assert.deepEqual(upgraded.known_sources, [...JOB_SOURCE_IDS]);
+  assert.equal(upgradeSources({ sources: ['remotive'], known_sources: [...JOB_SOURCE_IDS] }), null, 'escolha atual é respeitada');
+  assert.equal(upgradeSources({ keywords: 'x' }), null, 'sem lista salva, todas as fontes já valem');
+});

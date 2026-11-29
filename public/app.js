@@ -123,7 +123,7 @@ if (window.wndWindow) {
 const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
 const moduleLabels = {tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
 // Fontes de vagas aceitas pelo backend (job-preferences.mjs → JOB_SOURCE_IDS).
-const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional']];
+const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional'],['himalayas','Himalayas','Remoto, busca pelas suas palavras-chave'],['weworkremotely','We Work Remotely','Remoto, design, marketing e tecnologia'],['workingnomads','Working Nomads','Remoto, áreas variadas']];
 const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
 // Aparência e cor de destaque são escolhas separadas, como nos Ajustes do sistema.
 const themes = {
@@ -723,10 +723,28 @@ function updateJobResults(){
   const note=main.querySelector('.count-note');
   if(note)note.textContent=plural(filtered.length,'oportunidade','oportunidades');
 }
+// Resumo da busca automática diária (ver automation.mjs).
+const clockTime = iso => new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit'}).format(new Date(iso));
+function lastSearchText(last){
+  if(!last?.at)return '';
+  const d=new Date(last.at),day=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const when=`${day===localDay()?'hoje':fmtDate(day)} às ${clockTime(last.at)}`;
+  if(last.status==='ok')return `Última: ${when}, ${last.added?plural(last.added,'vaga nova','vagas novas'):'nenhuma vaga nova'}`;
+  if(last.status==='config')return 'Pausada: defina suas áreas e palavras-chave';
+  return `Última tentativa ${when} falhou. Nova tentativa em 30 min`;
+}
+function autoSearchNote(){
+  const a=state.hub.automation;if(!a)return '';
+  const paused=a.daily_search&&a.last_search?.status==='config';
+  const status=a.daily_search?`Busca automática todo dia às ${escapeHTML(a.search_time)}`:'Busca automática desligada';
+  const detail=a.daily_search?lastSearchText(a.last_search):'Ligue para receber vagas todas as manhãs';
+  return `<div class="auto-search-note ${paused?'is-warning':''} ${a.daily_search?'':'is-off'}" role="status">${icon('clock',15)}<span><strong>${status}</strong>${detail?`<small>${escapeHTML(detail)}</small>`:''}</span><button type="button" class="auto-search-action" data-action="go-automation">${a.daily_search&&!paused?'Ajustar':paused?'Definir áreas':'Ligar'}</button></div>`;
+}
+
 function jobsView(){
   const filters=[['all','Todas'],['pending_review','Para revisar'],['internship','Estágios'],['approved','Aprovadas'],['submitting','Processando'],['needs_action','Ação necessária'],['failed','Falhas'],['submitted','Enviadas'],['rejected','Rejeitadas']];
   const filtered=filteredJobs();
-  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
+  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}${autoSearchNote()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
 }
 
 const mailDate = value => {
@@ -934,7 +952,7 @@ function tasksView(){
     ${tasks.length?groups.map(([title,items])=>`<section class="panel content-panel task-group">${cardHeading(title,note(`${items.length} ${items.length===1?'tarefa':'tarefas'}`))}<div class="task-list expanded">${items.length?items.map(t=>taskRow(t)).join(''):'<p class="task-group-empty">Nenhuma tarefa nesta seção.</p>'}</div></section>`).join(''):
       `<section class="panel content-panel">${empty('Tudo livre por aqui','Crie uma tarefa para começar a organizar seu dia.','add-task','Criar primeira tarefa')}</section>`}`;
 }
-function routineView(){const rs=state.hub.routines,done=rs.filter(r=>r.done).length;return `${pageHeading('Rotina','Marque suas atividades conforme o dia acontece.',button('Nova atividade','add-routine'))}<section class="routine-summary"><div><span>Hoje, ${fmtDate(localDay())}</span><strong>${rs.length?`${done} / ${rs.length}`:'—'}</strong><p>${rs.length?'atividades concluídas':'Sua rotina começa aqui'}</p></div><div class="routine-graphic"><progress class="progress-meter" value="${percent(done,rs.length)}" max="100" aria-label="Progresso da rotina de hoje"></progress><span>${percent(done,rs.length)}% do dia</span></div></section><section class="panel content-panel">${cardHeading('Atividades de hoje',note('Reinicia a cada dia'))}<div class="task-list expanded">${rs.length?rs.map(r=>routineRow(r)).join(''):empty('Ainda sem rotina','Adicione atividades com horários para acompanhar diariamente.','add-routine','Adicionar atividade')}</div></section>`;}
+function routineView(){const rs=state.hub.routines,done=rs.filter(r=>r.done).length;return `${pageHeading('Rotina','Marque suas atividades conforme o dia acontece.',button('Nova atividade','add-routine'))}<section class="routine-summary"><div><span>Hoje, ${fmtDate(localDay())}</span><strong>${rs.length?`${done} / ${rs.length}`:'—'}</strong><p>${rs.length?'atividades concluídas':'Sua rotina começa aqui'}</p></div><div class="routine-graphic"><progress class="progress-meter" value="${percent(done,rs.length)}" max="100" aria-label="Progresso da rotina de hoje"></progress><span>${percent(done,rs.length)}% do dia</span></div></section><section class="panel content-panel">${cardHeading('Atividades de hoje',note(state.hub.automation?.routine_reminders&&rs.some(r=>r.time)?'Reinicia a cada dia · lembretes no Windows ligados':'Reinicia a cada dia'))}<div class="task-list expanded">${rs.length?rs.map(r=>routineRow(r)).join(''):empty('Ainda sem rotina','Adicione atividades com horários para acompanhar diariamente.','add-routine','Adicionar atividade')}</div></section>`;}
 function transactionRow(t){return `<div class="transaction-row">${t.type==='income'?iconTile('income','green',{round:true}):categoryTile(t.category,{round:true})}<div class="transaction-name"><strong>${text(t.description)}</strong><small>${text(t.category)} · ${fmtDate(t.occurred_on)}</small></div><strong class="transaction-value ${t.type}">${t.type==='income'?'+':'−'} ${displayMoney(t.amount_cents)}</strong><button class="quiet-icon" aria-label="Excluir lançamento ${escapeHTML(t.description)}" data-action="delete-transaction" data-id="${t.id}">${icon('trash',16)}</button></div>`;}
 const bankCategories = ['Alimentação', 'Entretenimento', 'Assinaturas e serviços', 'Moradia',
   'Transporte', 'Saúde', 'Educação', 'Compras', 'Tributos e taxas', 'Outras', 'Transferências'];
@@ -1243,15 +1261,22 @@ function settingsView(){
   const startup=state.startup;
   const startupSupported=Boolean(startup?.supported);
   const prefs=state.hub.job_preferences;
+  const automation=state.hub.automation||{daily_search:true,search_time:'07:00',routine_reminders:true};
   return `${pageHeading('Configurações','Ajuste o Kito ao seu jeito de trabalhar.')}
   <section class="panel settings-panel appearance-settings">${cardHeading('Aparência')}
     <p class="panel-description">A escolha fica salva neste computador.</p>
     <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong><small>${theme.detail}</small></button>`).join('')}</div>
     <div class="accent-row"><span><strong>Cor de destaque</strong><small>Usada em botões, seleção e progresso.</small></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>
   </section>
-  <section class="panel settings-panel">${cardHeading('Automação em segundo plano')}
-    <p class="panel-description">Com o Kito aberto na bandeja, as candidaturas aprovadas por e-mail são enviadas e as respostas dos recrutadores são verificadas automaticamente.</p>
-    <div class="settings-list"><label class="settings-row"><span><strong>Iniciar com o Windows</strong><small>${startupSupported?'Abrir em segundo plano, sem janela ou terminal.':'Disponível na versão instalada do aplicativo para Windows.'}</small></span><input type="checkbox" class="switch-input" data-action="toggle-startup" ${startup?.enabled?'checked':''} ${startupSupported?'':'disabled'}><span class="switch-ui" aria-hidden="true"></span></label></div>
+  <section class="panel settings-panel automation-panel">${cardHeading('Automação em segundo plano')}
+    <p class="panel-description">Funciona com o Kito aberto ou na bandeja. Se o computador estiver desligado no horário, a busca acontece assim que o Kito abrir.</p>
+    <div class="settings-list">
+      <label class="settings-row"><span><strong>Buscar vagas todo dia</strong><small>${escapeHTML(automation.daily_search?lastSearchText(automation.last_search)||'A primeira busca acontece no próximo horário.':'Desligado. Use o botão Buscar vagas quando quiser.')}</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="daily_search" ${automation.daily_search?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
+      <label class="settings-row settings-row-nested" ${automation.daily_search?'':'hidden'}><span><strong>Horário da busca</strong><small>Você recebe um aviso no Windows com as vagas novas.</small></span><input type="time" class="settings-time" data-action="automation-time" value="${escapeHTML(automation.search_time)}" required></label>
+      <label class="settings-row"><span><strong>Lembretes da rotina</strong><small>Aviso no Windows na hora de cada atividade com horário, se ainda não estiver marcada.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="routine_reminders" ${automation.routine_reminders?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
+      <label class="settings-row"><span><strong>Iniciar com o Windows</strong><small>${startupSupported?'Recomendado: mantém a busca e os lembretes funcionando sem abrir a janela.':'Disponível na versão instalada do aplicativo para Windows.'}</small></span><input type="checkbox" class="switch-input" data-action="toggle-startup" ${startup?.enabled?'checked':''} ${startupSupported?'':'disabled'}><span class="switch-ui" aria-hidden="true"></span></label>
+    </div>
+    <p class="panel-description automation-footnote">Candidaturas aprovadas por você continuam sendo enviadas por e-mail e as respostas dos recrutadores são verificadas automaticamente. Nenhuma candidatura é enviada sem sua aprovação.</p>
     ${state.startupError?`<p class="panel-description" role="alert">${text(state.startupError)}</p>`:''}
   </section>
   <section class="panel settings-panel job-preferences-panel">
@@ -1576,6 +1601,8 @@ async function refreshVisibleData(){
 setInterval(()=>{refreshVisibleData().catch(()=>{});},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVisibleData().catch(()=>{});});
 window.addEventListener('focus',()=>{refreshVisibleData().catch(()=>{});});
+// Disparado pelo aplicativo Windows quando a busca automática traz vagas novas.
+window.addEventListener('kito:refresh',()=>{load({silent:true}).catch(()=>{});});
 document.addEventListener('focusout',()=>{
   if(!pendingRefreshRender)return;
   setTimeout(()=>{if(pendingRefreshRender && !editingInProgress()){pendingRefreshRender=false;render();}},100);
@@ -1726,6 +1753,15 @@ document.addEventListener('click',async event=>{
     await api('/api/finance/budgets/remove',{category:target.dataset.category});
     await load();toast('Orçamento removido.');
   });
+  if(action==='go-automation'){
+    // Busca pausada por falta de áreas leva direto ao campo que resolve; senão, ao painel de automação.
+    closeDialog();
+    const paused=state.hub.automation?.last_search?.status==='config';
+    navigate('settings',true,false);
+    main.querySelector(paused?'.job-preferences-panel':'.automation-panel')?.scrollIntoView({block:'start'});
+    main.querySelector(paused?'.job-preferences-form textarea[name="keywords"]':'.automation-panel .switch-input')?.focus({preventScroll:true});
+    return;
+  }
   if(action.startsWith('go-')){closeDialog();return navigate(action.slice(3),true,true);}
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
@@ -1861,6 +1897,22 @@ document.addEventListener('change',async e=>{
           }
         });
       }
+    });
+  }
+  if(t.dataset.action==='toggle-automation'||t.dataset.action==='automation-time'){
+    const payload=t.dataset.action==='automation-time'?{search_time:t.value}:{[t.dataset.key]:t.checked};
+    if(payload.search_time!==undefined&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(payload.search_time)){
+      t.value=state.hub.automation?.search_time||'07:00';
+      return toast('Informe um horário válido, por exemplo 07:00.','error');
+    }
+    return withBusy(t,async()=>{
+      try{await api('/api/preferences/automation',payload);}
+      catch(error){if(t.type==='checkbox')t.checked=!t.checked;else t.value=state.hub.automation?.search_time||'07:00';throw error;}
+      await load({forceRender:true});
+      const a=state.hub.automation;
+      toast(payload.search_time?`Busca diária marcada para ${a.search_time}.`:
+        t.dataset.key==='daily_search'?(a.daily_search?`Busca diária ligada às ${a.search_time}.`:'Busca diária desligada.'):
+        (a.routine_reminders?'Lembretes da rotina ligados.':'Lembretes da rotina desligados.'));
     });
   }
   if(t.dataset.action==='toggle-module'){

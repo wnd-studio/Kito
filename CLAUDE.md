@@ -1,0 +1,93 @@
+# Kito — guia para desenvolvimento
+
+Kito é uma central pessoal (PT-BR) para Windows: tarefas, rotina, finanças (Pluggy), vagas com candidatura aprovada manualmente, Gmail, espaços, atalhos e "Meu PC". Há também um app móvel separado (Capacitor) com dados próprios.
+
+## Arquitetura
+
+```
+desktop/main.mjs      Electron: janela, bandeja, IPC seguro, credenciais (safeStorage), notificações, banco por ambiente
+desktop/preload.cjs   Expõe window.wndWindow e window.wndBank (contextBridge)
+desktop/update-check  Consulta a última release no GitHub (aviso de atualização)
+server.mjs            HTTP em 127.0.0.1:4517 (VAGAS_PORT). Rotas GET/POST. POST exige Origin + x-csrf-token + JSON
+core.mjs              SQLite (node:sqlite) de vagas: opportunities, events, runs, mail_links, job_alerts, dismissed
+hub.mjs               SQLite compartilhado: tarefas, rotina, transações, bills, bank_*, espaços, atalhos, preferências
+banking.mjs           Sincronização Pluggy → hub (saveBankSync), atualização de conexão
+pluggy.mjs            Cliente da API Pluggy (só no processo Node/Electron)
+bank-insights.mjs     Categorias, transferências internas, recorrências, resultado mensal
+gmail.mjs             OAuth (PKCE + loopback), envio MIME, respostas, avisos ao próprio usuário, conciliação
+job-search.mjs        Busca em várias fontes (botão "Buscar vagas" ou automática diária). Uma busca por vez (isSearchRunning)
+job-sources/index.mjs Adaptadores: Remotive, Arbeitnow, Remote OK, Jobicy, Himalayas (por palavra-chave), We Work Remotely (RSS), Working Nomads
+job-terms.mjs         Sinônimos de cargos PT/EN (expandKeywords) usados na pré-triagem e no assessJob
+automation.mjs        Busca diária de vagas (padrão 07:00) e lembretes da rotina; o Electron chama automationTick a cada 30 s
+job-match.mjs         Triagem/pontuação de vagas (assessJob) conforme preferências
+job-preferences.mjs   Preferências de vagas (defaults e validação)
+application-prep.mjs  Gera apresentação padrão e assunto
+daily-import.mjs      Importa JSON/NDJSON de busca externa (automação Codex)
+cli.mjs               Comandos de linha para a fila de vagas (list, claim, submitted, ...)
+public/               Interface web: index.html + app.js (monolítico, ~1500 linhas) + CSS em 4 camadas
+mobile/               App Capacitor (Vite). src/main.js (UI) e src/model.js (modelo + backup v1). Dados no aparelho, sem ligação com o SQLite do desktop
+tests/                node:test (npm test). browser-smoke.cjs e desktop-window-smoke.cjs exigem Edge/Playwright
+docs/GUIA.md          Guia de uso e desenvolvimento
+DESIGN.md             Sistema visual
+```
+
+Fluxo de dados: `app.js` → `fetch` (JSON, CSRF) → `server.mjs` → módulo de domínio → SQLite. Cada refresh chama `load()` e refaz `render()` da view inteira.
+
+## Como rodar
+
+```powershell
+npm ci
+npm run desktop      # Electron em desenvolvimento
+npm start            # só servidor; abra o link de acesso de uso único impresso no console (http://127.0.0.1:4517/?token=…)
+npm test             # 50 testes Node (servidor, Gmail, Pluggy, vagas, finanças, hub)
+cd mobile; npm ci; npm test; npm run build
+```
+
+**Atenção ao banco de desenvolvimento:** em modo dev (`!app.isPackaged`) o Electron usa `./data/vagas.sqlite` dentro da pasta do projeto. Esta pasta (`Kito-GitHub`) não tem `data/`; os dados reais estão em `C:\Users\wnd2\Desktop\Vagas\data\vagas.sqlite`. Para trabalhar com os dados reais sem copiá-los para o repositório, defina antes de rodar:
+
+```powershell
+$env:VAGAS_DB_PATH = "C:\Users\wnd2\Desktop\Vagas\data\vagas.sqlite"
+npm run desktop
+```
+
+Nunca commite `data/`, `outbox/`, `imports/`, `backups/`, `.env`, credenciais ou `*.sqlite` (já estão no `.gitignore`).
+
+Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem dados reais e ignorados pelo git. `Kito-GitHub` é o repositório publicado; em 28/11/2026 foi avançado por fast-forward até o commit `44ed1eb` da pasta Vagas (que contém o app móvel e o job-search).
+
+## Convenções
+
+- Textos da interface e comentários em português do Brasil. Variáveis de ambiente antigas usam prefixo `VAGAS_` (mantenha-as).
+- Rotas em `server.mjs` por regex; toda nova rota de escrita fica dentro do bloco `if(req.method==='POST')` (CSRF).
+- Validação fica no módulo de domínio (`str`, `requireText`, `idNum`, `validDate`, `canonicalUrl`), nunca confie no cliente.
+- Migrações de schema: `CREATE TABLE IF NOT EXISTS` + `PRAGMA table_info` + `ALTER TABLE ADD COLUMN` (ver topo de `core.mjs` e `hub.mjs`).
+- Na interface: ações de clique em `data-action` (listener de `click` em `app.js`); formulários em `data-form` (listener de `submit`); diálogos de criação em `addDialog(kind)`; `toast()` para feedback.
+- Credenciais: Pluggy e Gmail ficam criptografadas com `safeStorage` na pasta do usuário. Nunca vão para o renderer nem para logs.
+
+## Invariantes de segurança (não quebrar)
+
+- **Candidatura só é enviada após aprovação individual** (`decide` → `approved`). Nenhuma automação aprova.
+- Envio de candidatura: `claimSubmission` reserva o registro (`submitting`) com um Message-ID antes do `send`. Falha ambígua vira "incerta" e é conciliada por Message-ID (`reconcileSentEmails`), **nunca** reenviada automaticamente.
+- `gmail.request` não repete `POST /messages/send` após 401.
+- Avisos de nova vaga ao próprio e-mail também reservam Message-ID antes do envio (`claimJobAlert`).
+- Vaga só entra com verificação (`verified_at`) e evidência; `assessJob` rejeita anúncios antigos ou sem evidência.
+- Verificação: a página do anúncio precisa mostrar o título. Só fontes com `apiEvidence` aceitam a listagem oficial como evidência quando a página não pode ser lida, e mesmo nelas 404/410 nunca entra. A nota de verificação diz qual evidência foi usada.
+- Vagas descartadas (`dismissed_opportunities`) não voltam por 90 dias ou pela mesma URL.
+- Pluggy: `refreshBankItem` só importa após confirmação de atualização; `saveBankSync` não apaga transações já importadas em respostas parciais.
+
+## Pontos de atenção (levantados em 28/11/2026)
+
+- Automação (busca diária e lembretes) só roda no aplicativo Windows (`desktop/main.mjs`), não em `npm start`. Estado em `hub_preferences` (`automation`, `automation_state`).
+- Fonte nova: adicionar em `job-sources/index.mjs`, em `JOB_SOURCE_IDS` e em `JOB_SOURCES` (`public/app.js`). `upgradeSources` liga a fonte para quem já tinha lista salva.
+- `public/app.js` é um arquivo único grande; `render()` refaz a view inteira a cada atualização. Ao mexer, preserve foco e seleção (ver `load()`).
+- CSS em quatro arquivos (`style.css`, `liquid.css`, `professional.css`, `kito.css`) sobrepostos. Prefira editar a camada que já controla o componente antes de criar regras novas.
+- App móvel e desktop não sincronizam: o móvel só conhece o backup JSON `version: 1`.
+- `npm audit`: 6 avisos moderados só em dependência de build (`electron-builder` → `minimatch`). A correção sugerida é breaking (downgrade para electron-builder 25); não aplicar sem avaliar.
+- O versionamento de `package.json` (`wnd-vagas`) e o `productName` (`Kito`) são diferentes. Mantenha a diferença a menos que haja decisão de renomear.
+- `hub.mjs` e `core.mjs` abrem o mesmo arquivo SQLite com conexões separadas (WAL + busy_timeout). Mantenha essa convenção.
+
+## Antes de commitar
+
+1. `npm test` (e `cd mobile && npm test` se tocou no mobile).
+2. Se mexeu em `public/`, teste no navegador ou via `npm run desktop`.
+3. Não inclua arquivos de dados, credenciais ou `release/`.
+4. Mensagem de commit no estilo do histórico (`fix: …`, `feat: …`, `ci: …`).

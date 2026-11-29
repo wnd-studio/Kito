@@ -1,8 +1,9 @@
 // Triagem configurável dos resultados pesquisados.
 // A pontuação textual não substitui a conferência da vaga e dos requisitos.
 import { DEFAULT_JOB_PREFERENCES, DEFAULT_REMOTE_ELIGIBILITY, searchTerms } from './job-preferences.mjs';
+import { expandKeywords, fold } from './job-terms.mjs';
 
-export const fold = text => String(text ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export { fold };
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Palavras curtas ("ux", "ui") só contam como palavra inteira.
 export function containsTerm(text, term) {
@@ -47,7 +48,9 @@ export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFE
   const postingAge = Number.isNaN(posted) ? null : at.getTime() - posted;
   if (postingAge !== null && postingAge > MAX_POSTING_AGE) return reject('Anúncio publicado há mais de 60 dias.');
 
-  const keywords = searchTerms(preferences.keywords).map(fold);
+  // Palavras-chave do usuário mais cargos equivalentes (ver job-terms.mjs).
+  const expanded = expandKeywords(searchTerms(preferences.keywords));
+  const keywords = expanded.map(entry => entry.term);
   const excluded = searchTerms(preferences.excluded_terms).map(fold);
   const localities = searchTerms(preferences.localities).map(fold);
   const excludedHit = excluded.find(term => containsTerm(text, term));
@@ -96,12 +99,14 @@ export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFE
   // que os requisitos efetivamente identificados não sustentam.
   const score = statedScore === null ? calculatedScore : Math.min(statedScore, calculatedScore);
 
-  const originalTerms = searchTerms(preferences.keywords);
-  const labelOf = term => originalTerms.find(original => fold(original) === term) || term;
+  // Destaques mostram o termo que o usuário digitou, sem repetir sinônimos do mesmo grupo.
+  const labels = terms => [...new Set(terms.map(term => expanded.find(entry => entry.term === term)?.label || term))];
+  const titleLabels = labels(matchedInTitle);
+  const textLabels = labels(matchedInText);
   const highlights = [];
-  if (matchedInTitle.length) highlights.push(`Cargo cita ${matchedInTitle.slice(0, 3).map(labelOf).join(', ')}`);
-  const extraMatches = matchedInText.filter(term => !matchedInTitle.includes(term));
-  if (extraMatches.length) highlights.push(`Descrição menciona ${extraMatches.slice(0, 4).map(labelOf).join(', ')}`);
+  if (titleLabels.length) highlights.push(`Cargo cita ${titleLabels.slice(0, 3).join(', ')}`);
+  const extraMatches = textLabels.filter(label => !titleLabels.includes(label));
+  if (extraMatches.length) highlights.push(`Descrição menciona ${extraMatches.slice(0, 4).join(', ')}`);
   if (remote) highlights.push('Trabalho remoto');
   else if (local) highlights.push('Na região escolhida');
   if (junior) highlights.push('Nível de entrada ou estágio');
@@ -109,9 +114,9 @@ export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFE
   if (postingAge !== null && postingAge <= 3 * 86400000) highlights.push('Publicada nos últimos 3 dias');
   const breakdown = { role: skills, seniority, geography, pay, recency };
   if (score < preferences.min_score) {
-    return reject(`Aderência abaixo de ${preferences.min_score}/100.`, { score, highlights, breakdown, matched_keywords: matchedInText.map(labelOf) });
+    return reject(`Aderência abaixo de ${preferences.min_score}/100.`, { score, highlights, breakdown, matched_keywords: textLabels });
   }
-  return { accepted: true, score, reason: '', highlights, breakdown, matched_keywords: matchedInText.map(labelOf) };
+  return { accepted: true, score, reason: '', highlights, breakdown, matched_keywords: textLabels };
 }
 
 // Elegibilidade de vagas remotas para quem está no Brasil (usada na busca).

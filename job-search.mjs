@@ -3,10 +3,11 @@ import { getJobPreferences } from './hub.mjs';
 import { assessJob, containsTerm, fold, remoteEligible } from './job-match.mjs';
 import { prepareApplication } from './application-prep.mjs';
 import { resolveJobPreferences, searchTerms } from './job-preferences.mjs';
+import { expandKeywords } from './job-terms.mjs';
 import { SOURCES, USER_AGENT, plainText } from './job-sources/index.mjs';
 
-const MAX_ADDED_PER_RUN = 10;
-const MAX_VERIFICATIONS_PER_SOURCE = 15;
+const MAX_ADDED_PER_RUN = 25;
+const MAX_VERIFICATIONS_PER_SOURCE = 20;
 const VERIFY_CONCURRENCY = 4;
 const PAGE_TIMEOUT_MS = 10000;
 const ERROR_RETRY_MS = 60_000;
@@ -33,30 +34,45 @@ async function mapLimit(items, limit, worker) {
 }
 
 // Confirma o anúncio público antes de registrar a vaga como verificada.
+// Devolve { url, method: 'page' | 'api', detail } ou null.
+// - 'page': a página abriu e mostra o título da vaga.
+// - 'api': só para fontes com apiEvidence. A página não pôde ser lida (bloqueio,
+//   redirecionamento ou conteúdo montado por JavaScript), mas a listagem oficial da
+//   fonte, consultada agora, é a evidência. Anúncio removido (404/410) nunca entra.
 async function verifyListing(fetchImpl, source, job) {
   let url;
   try { url = new URL(job.url); } catch { return null; }
   if (url.protocol !== 'https:' || !source.hosts.includes(url.hostname.toLowerCase())) return null;
+  const fallback = detail => source.apiEvidence ? { url: url.href, method: 'api', detail } : null;
+  let page;
   try {
-    const page = await fetchImpl(url.href, {
+    page = await fetchImpl(url.href, {
       headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
-      redirect: 'error', signal: AbortSignal.timeout(PAGE_TIMEOUT_MS)
+      redirect: source.apiEvidence ? 'manual' : 'error', signal: AbortSignal.timeout(PAGE_TIMEOUT_MS)
     });
-    if (!page.ok) return null;
-    const expected = comparableTitle(job.title);
-    if (!expected || !comparableTitle(await page.text()).includes(expected)) return null;
-    return url.href;
   } catch {
-    return null;
+    return fallback('página sem resposta');
   }
+  if (page.status === 404 || page.status === 410) return null;
+  if (!page.ok) {
+    return fallback(page.status >= 300 && page.status < 400 ? 'página redireciona para o site da empresa' : `página respondeu HTTP ${page.status}`);
+  }
+  const expected = comparableTitle(job.title);
+  let body = '';
+  try { body = await page.text(); } catch { return fallback('página ilegível'); }
+  if (expected && comparableTitle(body).includes(expected)) return { url: url.href, method: 'page', detail: '' };
+  return fallback('título não aparece no HTML da página');
 }
 
 // Pré-triagem barata, antes de abrir a página do anúncio.
-function candidate(job, preferences, keywords, localities) {
+function candidate(job, preferences, keywords, localities, source) {
   if (!job.title || !job.company || !job.url) return false;
-  // O cargo precisa citar uma das áreas escolhidas; menções soltas na descrição geram ruído.
+  // O cargo precisa citar uma das áreas escolhidas ou um cargo equivalente; menções soltas
+  // na descrição geram ruído. Fontes com categorias de cargo específicas (tagMatch) também
+  // valem pela categoria; categorias amplas ("Design", "Marketing") não.
   const title = fold(job.title);
-  if (!keywords.some(term => containsTerm(title, term))) return false;
+  const tags = source?.tagMatch ? fold((job.tags || []).join(' | ')).replace(/-/g, ' ') : '';
+  if (!keywords.some(term => containsTerm(title, term) || (tags && containsTerm(tags, term)))) return false;
   if (job.remote) return remoteEligible(job.location, preferences.remote_eligibility);
   if (preferences.remote_only) return false;
   // Vagas presenciais só entram quando ficam numa região escolhida.
@@ -64,16 +80,31 @@ function candidate(job, preferences, keywords, localities) {
   return localities.some(term => place.includes(term));
 }
 
-export async function searchJobs({ fetchImpl = fetch, preferences = getJobPreferences(), at = new Date(), minIntervalMs = null } = {}) {
+// Erro de configuração (sem palavras-chave ou sem fontes): repetir não adianta.
+const configError = message => Object.assign(Error(message), { code: 'config' });
+let running = false;
+export const isSearchRunning = () => running;
+
+// Uma busca por vez: manual e automática compartilham o mesmo limite das fontes.
+export async function searchJobs(options = {}) {
+  if (running) throw Object.assign(Error('Uma busca de vagas já está em andamento. Aguarde ela terminar.'), { code: 'busy' });
+  running = true;
+  try { return await runSearch(options); }
+  finally { running = false; }
+}
+
+async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(), at = new Date(), minIntervalMs = null, trigger = 'manual' } = {}) {
   const prefs = resolveJobPreferences(preferences);
-  const keywords = searchTerms(prefs.keywords).map(fold);
+  const userTerms = searchTerms(prefs.keywords);
+  const keywords = expandKeywords(userTerms).map(entry => entry.term);
   if (!keywords.length) {
-    throw Error('Defina áreas e palavras-chave em Configurações → Preferências de vagas antes de buscar.');
+    throw configError('Defina áreas e palavras-chave em Configurações → Preferências de vagas antes de buscar.');
   }
   const localities = searchTerms(prefs.localities).map(fold);
   const enabled = SOURCES.filter(source => prefs.sources.includes(source.id));
-  if (!enabled.length) throw Error('Ative ao menos uma fonte de vagas nas preferências.');
-  const runId = startRun(`Busca manual pelo Kito · ${enabled.map(source => source.name).join(', ')}`);
+  if (!enabled.length) throw configError('Ative ao menos uma fonte de vagas nas preferências.');
+  const label = trigger === 'auto' ? 'Busca automática diária' : 'Busca manual pelo Kito';
+  const runId = startRun(`${label} · ${enabled.map(source => source.name).join(', ')}`);
   const totals = { found: 0, added: 0, duplicates: 0, excluded: 0 };
   const report = enabled.map(source => ({ id: source.id, name: source.name, found: 0, added: 0, duplicates: 0, excluded: 0, error: '', skipped: false }));
   try {
@@ -88,7 +119,7 @@ export async function searchJobs({ fetchImpl = fetch, preferences = getJobPrefer
         return [];
       }
       try {
-        const jobs = await source.list(fetchImpl);
+        const jobs = await source.list(fetchImpl, { terms: userTerms });
         lastQueried.set(source.id, { time: at.getTime(), ok: true });
         entry.found = jobs.length;
         return jobs;
@@ -111,7 +142,7 @@ export async function searchJobs({ fetchImpl = fetch, preferences = getJobPrefer
       const entry = report[index];
       let selected = 0;
       for (const job of listings[index]) {
-        if (!candidate(job, prefs, keywords, localities)) { entry.excluded++; continue; }
+        if (!candidate(job, prefs, keywords, localities, source)) { entry.excluded++; continue; }
         const signature = `${fold(job.company).replace(/[^a-z0-9]+/g, ' ').trim()}|${comparableTitle(job.title)}`;
         if (seen.has(signature)) { entry.duplicates++; continue; }
         seen.add(signature);
@@ -123,9 +154,13 @@ export async function searchJobs({ fetchImpl = fetch, preferences = getJobPrefer
 
     await mapLimit(queue, VERIFY_CONCURRENCY, async ({ source, entry, job }) => {
       if (totals.added >= MAX_ADDED_PER_RUN) { entry.excluded++; return; }
-      const verifiedUrl = await verifyListing(fetchImpl, source, job);
-      if (!verifiedUrl) { entry.excluded++; return; }
+      const verified = await verifyListing(fetchImpl, source, job);
+      if (!verified) { entry.excluded++; return; }
+      const verifiedUrl = verified.url;
       const checkedAt = at.toISOString();
+      const evidence = verified.method === 'page'
+        ? `Anúncio individual aberto em ${source.name} em ${checkedAt} e título confirmado na página pública.`
+        : `Vaga presente na listagem oficial de ${source.name} consultada em ${checkedAt}. A página do anúncio não pôde ser conferida automaticamente (${verified.detail}); abra o link e confirme antes de aprovar.`;
       const location = job.remote ? `Remoto · ${job.location || 'local não informado'}` : job.location;
       const original = {
         company: job.company, title: job.title, source: source.name,
@@ -138,7 +173,7 @@ export async function searchJobs({ fetchImpl = fetch, preferences = getJobPrefer
         channel: 'form',
         verification: {
           status: 'verified', checked_at: checkedAt,
-          notes: `Anúncio individual aberto em ${source.name} em ${checkedAt} e título confirmado na página pública. A fonte informa localização "${job.location || 'não informada'}". Confirme os demais requisitos com o recrutador.`
+          notes: `${evidence} A fonte informa localização "${job.location || 'não informada'}". Confirme os demais requisitos com o recrutador.`
         }
       };
       const prepared = prepareApplication(original, { portfolio: prefs.portfolio_url, profileSummary: prefs.profile_summary });
@@ -167,7 +202,7 @@ export async function searchJobs({ fetchImpl = fetch, preferences = getJobPrefer
       sources: report.map(({ id, name, found, added, duplicates, excluded, error, skipped }) => ({ id, name, found, added, duplicates, excluded, error, skipped }))
     };
   } catch (error) {
-    finishRun(runId, 'failed', totals.found, totals.added, `Busca manual: ${error.message}`);
+    finishRun(runId, 'failed', totals.found, totals.added, `${label}: ${error.message}`);
     throw error;
   }
 }

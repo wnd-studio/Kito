@@ -41,6 +41,8 @@ let pluggyCredentials = null;
 let tray;
 let quitting = false;
 let jobNotificationTimer;
+let automationTimer;
+let automationStartupTimer;
 let bankSyncTimer;
 let bankStartupTimer;
 let lastBankSyncAttempt = 0;
@@ -104,6 +106,9 @@ function createTray() {
 
 async function notifyNewJobs() {
   if (isolatedTestData || !Notification.isSupported()) return;
+  // Durante uma busca, espera o fim: a busca automática mostra um aviso resumido.
+  const { isSearchRunning } = await import('../job-search.mjs');
+  if (isSearchRunning()) return;
   const { desktopNotifications, markDesktopNotified } = await import('../core.mjs');
   for (const job of desktopNotifications(4)) {
     const previousAttempt = notificationsInFlight.get(job.id);
@@ -127,6 +132,26 @@ async function notifyNewJobs() {
     });
     try { notification.show(); }
     catch(error) { notificationsInFlight.delete(job.id); console.error(`Notificação Windows: ${error.message}`); }
+  }
+}
+
+// Busca diária de vagas e lembretes da rotina (regras em automation.mjs).
+function showAutomationNotification({ title, body, view }) {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title, body, silent: false });
+  notification.on('click', () => showMainWindow(view));
+  notification.once('failed', (_, error) => console.error(`Notificação Windows: ${error}`));
+  try { notification.show(); }
+  catch (error) { console.error(`Notificação Windows: ${error.message}`); }
+}
+
+async function runAutomation() {
+  if (isolatedTestData) return;
+  const { automationTick } = await import('../automation.mjs');
+  const result = await automationTick({ notify: showAutomationNotification });
+  // A janela aberta mostra as vagas novas sem precisar recarregar.
+  if (result?.search?.added && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.executeJavaScript('window.dispatchEvent(new Event("kito:refresh"))').catch(() => {});
   }
 }
 
@@ -413,6 +438,10 @@ if (hasSingleInstance) {
       notifyNewJobs().catch(error => console.error(`Notificação de vaga: ${error.message}`));
     }, 45000);
     if (!isolatedTestData) {
+      const tick = () => runAutomation().catch(error => console.error(`Automação: ${error.message}`));
+      // Primeira verificação logo após abrir: se o PC estava desligado às 7h, busca agora.
+      automationStartupTimer = setTimeout(tick, 15000);
+      automationTimer = setInterval(tick, 30000);
       bankStartupTimer = setTimeout(() => syncBanksIfDue().catch(error =>
         console.error(`Sincronização bancária: ${error.message}`)), 30000);
       bankSyncTimer = setInterval(() => syncBanksIfDue().catch(error =>
@@ -427,6 +456,8 @@ if (hasSingleInstance) {
   app.on('before-quit', () => {
     quitting = true;
     clearInterval(jobNotificationTimer);
+    clearTimeout(automationStartupTimer);
+    clearInterval(automationTimer);
     clearTimeout(bankStartupTimer);
     clearInterval(bankSyncTimer);
     localServer?.close();

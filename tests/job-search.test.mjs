@@ -31,7 +31,7 @@ const remotiveJob = (id, changes = {}) => ({
 });
 
 // Roteia as chamadas: APIs devolvem JSON e páginas de anúncio devolvem o título.
-function router({ remotive = [], arbeitnow = [], remoteok = [], jobicy = [], pages = {}, failures = {} } = {}) {
+function router({ remotive = [], arbeitnow = [], remoteok = [], jobicy = [], himalayas = [], wwr = '', nomads = [], pages = {}, statuses = {}, failures = {} } = {}) {
   const calls = [];
   const fetchImpl = async (raw, options) => {
     const url = String(raw);
@@ -41,6 +41,10 @@ function router({ remotive = [], arbeitnow = [], remoteok = [], jobicy = [], pag
     if (url.startsWith('https://www.arbeitnow.com/api/')) return json({ data: arbeitnow, links: { next: null } });
     if (url === 'https://remoteok.com/api') return json([{ legal: 'API Terms' }, ...remoteok]);
     if (url.startsWith('https://jobicy.com/api/')) return json({ jobs: jobicy });
+    if (url.startsWith('https://himalayas.app/jobs/api')) return json({ jobs: typeof himalayas === 'function' ? himalayas(url) : himalayas });
+    if (url === 'https://weworkremotely.com/remote-jobs.rss') return { ok: true, status: 200, text: async () => wwr };
+    if (url === 'https://www.workingnomads.com/api/exposed_jobs/') return json(nomads);
+    if (url in statuses) return { ok: statuses[url] >= 200 && statuses[url] < 300, status: statuses[url], text: async () => '<div id="app"></div>' };
     if (url in pages) return page(pages[url]);
     return { ok: false, status: 404, text: async () => 'removido' };
   };
@@ -98,7 +102,7 @@ test('cada fonte é adaptada e uma falha não derruba as demais', async () => {
     pages: { [arbeit.url]: arbeit.title, 'https://remoteok.com/remote-jobs/video-editor-77': 'Video Editor', [jobicy.url]: jobicy.jobTitle },
     failures: { 'remotive.com/api': { ok: true, status: 200, json: async () => { throw SyntaxError('bad'); } } }
   });
-  const result = await searchJobs({ fetchImpl, at, preferences: LEGACY_JOB_PREFERENCES });
+  const result = await searchJobs({ fetchImpl, at, preferences: only('remotive', 'arbeitnow', 'remoteok', 'jobicy') });
   const byId = Object.fromEntries(result.sources.map(source => [source.id, source]));
   assert.match(byId.remotive.error, /dados inválidos/);
   assert.equal(byId.arbeitnow.added, 1);
@@ -168,4 +172,82 @@ test('falha de uma fonte libera nova tentativa em pouco tempo e destaques ficam 
   const stored = JSON.parse(saved.match_highlights);
   assert.ok(stored.highlights.some(item => /Cargo cita/.test(item)));
   assert.ok(stored.matched_keywords.length > 0);
+});
+
+const himalayasJob = (slug, changes = {}) => ({
+  title: 'Motion Designer', companyName: 'Northern Lights', employmentType: 'Full Time', seniority: ['Mid-level'],
+  locationRestrictions: ['Brazil', 'Argentina'], categories: ['Motion-Designer'], parentCategories: ['Design'],
+  description: '<p>After Effects e animação.</p>', pubDate: 1795600000, minSalary: 30000, maxSalary: 40000, currency: 'USD', salaryPeriod: 'annual',
+  guid: `https://himalayas.app/companies/nl/jobs/${slug}`, applicationLink: `https://himalayas.app/companies/nl/jobs/${slug}?utm_source=api`,
+  ...changes
+});
+
+test('Himalayas busca por palavra-chave e aceita a listagem oficial quando a página bloqueia leitura', async () => {
+  const brazil = himalayasJob('motion-br');
+  const usOnly = himalayasJob('motion-us', { companyName: 'US Motion', locationRestrictions: ['United States'] });
+  const removed = himalayasJob('motion-gone', { companyName: 'Gone Studio' });
+  const { fetchImpl, calls } = router({
+    himalayas: url => url.includes('q=motion') ? [brazil, usOnly, removed] : [],
+    statuses: { [brazil.guid]: 403, [removed.guid]: 404 }
+  });
+  const prefs = { ...LEGACY_JOB_PREFERENCES, keywords: 'motion, editor de vídeo, design', sources: ['himalayas'] };
+  const result = await searchJobs({ fetchImpl, at, preferences: prefs });
+  const queries = calls.filter(call => call.url.startsWith('https://himalayas.app/jobs/api/search')).map(call => decodeURIComponent(new URL(call.url).searchParams.get('q')));
+  assert.deepEqual(queries, ['motion', 'editor de vídeo', 'design']);
+  assert.equal(result.added, 1, 'só a vaga aberta ao Brasil; a removida (404) não entra');
+  const saved = core.list().find(item => item.company === 'Northern Lights');
+  assert.equal(saved.source_url, brazil.guid, 'link sem utm');
+  assert.equal(saved.location, 'Remoto · Brazil, Argentina');
+  assert.equal(saved.compensation, 'US$ 30.000–40.000/ano');
+  assert.match(saved.verification_notes || JSON.stringify(saved), /listagem oficial de Himalayas/);
+  assert.ok(!core.list().some(item => item.company === 'Gone Studio' || item.company === 'US Motion'));
+});
+
+test('We Work Remotely: lê o RSS, separa empresa do cargo e confirma pela página', async () => {
+  const link = 'https://weworkremotely.com/remote-jobs/pixel-co-video-editor';
+  const wwr = `<?xml version="1.0"?><rss version="2.0"><channel>
+    <item><title>Pixel Co: Video Editor</title><region>Anywhere in the World</region><type>Full-Time</type>
+      <category>Design</category><skills>Premiere, Video</skills>
+      <description>&lt;p&gt;Edição de vídeo &amp;amp; motion.&lt;/p&gt;</description>
+      <pubDate>Thu, 19 Nov 2026 10:00:00 +0000</pubDate><link>${link}</link></item>
+    <item><title>Bank: Accountant</title><region>USA Only</region><link>https://weworkremotely.com/remote-jobs/bank-accountant</link></item>
+  </channel></rss>`;
+  const { fetchImpl } = router({ wwr, pages: { [link]: 'Video Editor' } });
+  const result = await searchJobs({ fetchImpl, at, preferences: only('weworkremotely') });
+  assert.equal(result.added, 1);
+  const saved = core.list().find(item => item.source_url === link);
+  assert.equal(saved.company, 'Pixel Co');
+  assert.equal(saved.title, 'Video Editor');
+  assert.match(saved.description, /Edição de vídeo & motion/);
+});
+
+test('sinônimos: "editor de vídeo" encontra Videomaker; Working Nomads redireciona e entra pela listagem', async () => {
+  const url = 'https://www.workingnomads.com/job/go/5001/';
+  const nomads = [
+    { url, title: 'Videomaker', company_name: 'Reels Lab', category_name: 'Design', tags: 'video,social', location: 'Brazil', pub_date: '2026-11-19T10:00:00-03:00', description: '<p>Vídeos curtos.</p>' },
+    { url: 'https://www.workingnomads.com/job/go/5002/', title: 'Backend Engineer', company_name: 'Infra', category_name: 'Development', tags: 'go', location: 'Worldwide', pub_date: '2026-11-19T10:00:00Z', description: 'Go' }
+  ];
+  const { fetchImpl } = router({ nomads, statuses: { [url]: 302 } });
+  const prefs = { ...LEGACY_JOB_PREFERENCES, keywords: 'editor de vídeo', sources: ['workingnomads'] };
+  const result = await searchJobs({ fetchImpl, at, preferences: prefs });
+  assert.equal(result.added, 1);
+  const saved = core.list().find(item => item.company === 'Reels Lab');
+  assert.match(saved.match_reason, /Cargo cita editor de vídeo/);
+});
+
+test('fonte sem apiEvidence continua exigindo o título na página', async () => {
+  const job = remotiveJob('blocked', { title: 'Motion Generalist', company_name: 'Blocked Co' });
+  const { fetchImpl } = router({ remotive: [job], statuses: { [job.url]: 403 } });
+  const result = await searchJobs({ fetchImpl, at, preferences: only('remotive') });
+  assert.equal(result.added, 0);
+});
+
+test('busca simultânea é recusada sem consultar as fontes de novo', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const fetchImpl = async () => { await gate; return json({ jobs: [] }); };
+  const first = searchJobs({ fetchImpl, at, preferences: only('remotive'), minIntervalMs: 0 });
+  await assert.rejects(searchJobs({ fetchImpl, at, preferences: only('remotive'), minIntervalMs: 0 }), error => error.code === 'busy');
+  release();
+  await first;
 });

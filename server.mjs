@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { searchJobs } from './job-search.mjs';
@@ -297,6 +297,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/spaces')return json(res,200,{ok:true,...addSpace(data)});
       if(url.pathname==='/api/preferences/modules')return json(res,200,{ok:true,modules:setModules(data)});
       if(url.pathname==='/api/preferences/jobs')return json(res,200,{ok:true,job_preferences:setJobPreferences(data)});
+      if(url.pathname==='/api/preferences/automation')return json(res,200,{ok:true,automation:setAutomation(data)});
       if(url.pathname==='/api/preferences/overview-layout')return json(res,200,{ok:true,overview_layout:setOverviewLayout(data)});
       const spaceItems=url.pathname.match(/^\/api\/spaces\/(\d+)\/items\/(\d+)\/(toggle|delete)$/);
       if(spaceItems){
