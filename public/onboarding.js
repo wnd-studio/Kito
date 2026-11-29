@@ -36,6 +36,7 @@
       level: state.hub?.profile?.onboarded && prefs.exclude_senior === false ? 'senior' : '',
       portfolio: prefs.portfolio_url || '',
       summary: prefs.profile_summary || '',
+      summaryEn: prefs.profile_summary_en || '',
       routines: ROUTINE_IDEAS.map(([title, time]) => ({ title, time, on: false, idea: true })),
       dailySearch: automation.daily_search !== false,
       searchTime: automation.search_time || '07:00',
@@ -84,6 +85,7 @@
       <p class="onb-lead">Opcional. Entra no texto que acompanha cada candidatura, e você revisa antes de aprovar.</p>
       <label class="form-field onb-field"><span>Link do portfólio</span><input name="portfolio" type="url" maxlength="300" value="${escapeHTML(answers.portfolio)}" placeholder="https://"></label>
       <label class="form-field onb-field"><span>Resumo em uma ou duas frases</span><textarea name="summary" rows="3" maxlength="1200" placeholder="Ex.: Sou motion designer com 3 anos de experiência em vídeos para redes sociais.">${escapeHTML(answers.summary)}</textarea></label>
+      <label class="form-field onb-field"><span>O mesmo resumo em inglês (para vagas em inglês)</span><textarea name="summary_en" rows="2" maxlength="1200" placeholder="Ex.: I'm a motion designer with 3 years of experience in social media videos.">${escapeHTML(answers.summaryEn)}</textarea></label>
       <p class="onb-error" role="alert" hidden></p>
       ${nav('Continuar', { optional: true })}`,
     routine: () => `${progress()}<h1 id="onb-title">O que você não pode esquecer?</h1>
@@ -178,6 +180,7 @@
         if (portfolio) { try { new URL(portfolio); } catch { return 'Esse link não parece válido. Confira ou deixe em branco.'; } }
         answers.portfolio = portfolio;
         answers.summary = value('summary').trim();
+        answers.summaryEn = value('summary_en').trim();
         return '';
       }
       case 'routine': {
@@ -205,7 +208,7 @@
         job: {
           keywords: answers.areas.join(', '), localities: answers.city, remote_only: answers.remoteOnly,
           ...(answers.level ? { exclude_senior: answers.level !== 'senior' } : {}),
-          portfolio_url: answers.portfolio, profile_summary: answers.summary
+          portfolio_url: answers.portfolio, profile_summary: answers.summary, profile_summary_en: answers.summaryEn
         },
         routines: answers.routines.filter(r => r.on).map(({ title, time }) => ({ title, time })),
         automation: { daily_search: answers.dailySearch, search_time: answers.searchTime, routine_reminders: answers.reminders }

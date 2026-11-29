@@ -713,6 +713,13 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; }
 .job-apply-steps { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .job-apply-steps .job-apply-action { margin-bottom: 0; }
 
+/* Idioma da apresentação no detalhe da vaga. */
+.letter-language { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: var(--r-md); background: var(--fill-2); color: var(--label-2); font-size: 13px; }
+.letter-language > svg { flex: none; width: 15px; height: 15px; }
+.letter-language > span { flex: 1; min-width: 0; }
+.letter-language.is-mismatch { background: var(--accent-soft); color: var(--label); }
+.letter-language.is-mismatch > svg { color: var(--accent-text); }
+
 /* ───────────── Funil e cobrança ───────────── */
 .status-stage-replied { color: var(--blue-text); background: color-mix(in srgb, var(--blue) 12%, transparent); }
 .status-stage-interview { color: var(--indigo-text); background: color-mix(in srgb, var(--indigo) 13%, transparent); }

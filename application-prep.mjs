@@ -1,18 +1,39 @@
 import { existsSync } from 'node:fs';
-export function prepareApplication(item, { resumePath = '', portfolio = '', profileSummary = '' } = {}) {
+
+// Apresentação padrão no idioma do anúncio. language: 'auto' (detecta), 'pt' ou 'en'.
+// O resumo do perfil em português não entra num texto em inglês: usa o resumo em
+// inglês das preferências ou deixa um lembrete entre colchetes para o usuário escrever.
+export function coverLetter(item, { portfolio = '', profileSummary = '', profileSummaryEn = '', name = '', language = 'auto' } = {}) {
+  const company = String(item.company || '').trim();
+  const title = String(item.title || '').trim();
+  const english = language === 'en' || (language === 'auto' && looksEnglish(`${title} ${item.description || ''} ${item.requirements || ''}`));
+  const portfolioLink = String(portfolio || '').trim();
+  const signature = String(name || '').trim();
+  if (english) {
+    const summary = String(profileSummaryEn || '').trim() || '[Write a sentence or two about your relevant experience, in English.]';
+    return {
+      language: 'en',
+      subject: `Application — ${title}`,
+      cover_letter: `Hello, ${company} team,\n\nI'm interested in the ${title} position. ${summary}\n\n${portfolioLink ? `You can see my work at ${portfolioLink}.\n\n` : ''}I'd be glad to talk about how I can help.\n\nThank you for your consideration.${signature ? `\n\nBest regards,\n${signature}` : ''}`
+    };
+  }
+  const summary = String(profileSummary || '').trim() || '[Descreva aqui sua experiência relacionada à vaga.]';
+  return {
+    language: 'pt',
+    subject: `Candidatura — ${title}`,
+    cover_letter: `Olá, equipe da ${company}.\n\nTenho interesse na oportunidade de ${title}. ${summary}\n\n${portfolioLink ? `Meu portfólio está em ${portfolioLink}.\n\n` : ''}Fico à disposição para conversar.\n\nObrigado pela atenção.${signature ? `\n\n${signature}` : ''}`
+  };
+}
+
+export function prepareApplication(item, { resumePath = '', portfolio = '', profileSummary = '', profileSummaryEn = '', name = '' } = {}) {
   const prepared = { ...item };
   const company = String(prepared.company || '').trim();
   const title = String(prepared.title || '').trim();
   if (!company || !title) return prepared;
 
-  if (!String(prepared.cover_letter || '').trim()) {
-    const profile = String(profileSummary || '').trim();
-    const portfolioLink = String(portfolio || '').trim();
-    prepared.cover_letter = `Olá, equipe da ${company}.\n\nTenho interesse na oportunidade de ${title}. ${profile || '[Descreva aqui sua experiência relacionada à vaga.]'}\n\n${portfolioLink ? `Meu portfólio está em ${portfolioLink}.\n\n` : ''}Fico à disposição para conversar.\n\nObrigado pela atenção.`;
-  }
-  if (prepared.channel === 'email' && !String(prepared.subject || '').trim()) {
-    prepared.subject = `Candidatura — ${title}`;
-  }
+  const letter = coverLetter(prepared, { portfolio, profileSummary, profileSummaryEn, name });
+  if (!String(prepared.cover_letter || '').trim()) prepared.cover_letter = letter.cover_letter;
+  if (prepared.channel === 'email' && !String(prepared.subject || '').trim()) prepared.subject = letter.subject;
   if (!String(prepared.resume_path || '').trim() && resumePath && existsSync(resumePath)) {
     prepared.resume_path = resumePath;
   }

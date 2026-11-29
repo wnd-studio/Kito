@@ -202,7 +202,7 @@ export function getProfile() {
   return { name: '', onboarded: hasData };
 }
 
-const ONBOARDING_JOB_FIELDS=['keywords','localities','remote_only','exclude_senior','portfolio_url','profile_summary'];
+const ONBOARDING_JOB_FIELDS=['keywords','localities','remote_only','exclude_senior','portfolio_url','profile_summary','profile_summary_en'];
 export function completeOnboarding(data) {
   if (!data || typeof data!=='object' || Array.isArray(data)) throw Error('Respostas inválidas.');
   const name=str(data.name, 60);

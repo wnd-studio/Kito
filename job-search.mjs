@@ -1,5 +1,5 @@
 import { ingest, startRun, finishRun } from './core.mjs';
-import { getJobPreferences } from './hub.mjs';
+import { getJobPreferences, getProfile } from './hub.mjs';
 import { assessJob, containsTerm, fold, remoteEligible } from './job-match.mjs';
 import { prepareApplication } from './application-prep.mjs';
 import { resolveJobPreferences, searchTerms } from './job-preferences.mjs';
@@ -216,7 +216,7 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
           notes: `${evidence} A fonte informa localização "${job.location || 'não informada'}". Confirme os demais requisitos com o recrutador.`
         }
       };
-      const prepared = prepareApplication(original, { portfolio: prefs.portfolio_url, profileSummary: prefs.profile_summary });
+      const prepared = prepareApplication(original, { portfolio: prefs.portfolio_url, profileSummary: prefs.profile_summary, profileSummaryEn: prefs.profile_summary_en, name: getProfile().name });
       const assessment = assessJob(prepared, at, prefs);
       if (!assessment.accepted) { diag.skip(entry, assessment.reason, job, source); return; }
       prepared.match_reason = assessment.highlights.length

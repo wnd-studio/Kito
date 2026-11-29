@@ -4,11 +4,12 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath, markApplied, setStage, recordFollowUp, snoozeFollowUp, followUpDueAt, funnelStats } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { searchJobs } from './job-search.mjs';
-import { followUpDraft } from './application-prep.mjs';
+import { followUpDraft, coverLetter, looksEnglish } from './application-prep.mjs';
+import { resolveJobPreferences } from './job-preferences.mjs';
 
 let PORT = Number(process.env.VAGAS_PORT ?? 4517);
 const HOST = '127.0.0.1';
@@ -190,6 +191,9 @@ function presentOpportunity(item) {
     resume_outside_folder: resumeOutside,
     match_highlights: parseHighlights(rawHighlights),
     follow_up_due_at: followUpDueAt(item),
+    // Idioma do anúncio e da apresentação, para sugerir a troca no detalhe da vaga.
+    job_language: looksEnglish(`${item.title} ${item.description || item.requirements || ''}`) ? 'en' : 'pt',
+    letter_language: looksEnglish(item.cover_letter) ? 'en' : 'pt',
     requires_recipient_confirmation: requiresConfirmation };
 }
 const server=http.createServer(async(req,res)=>{
@@ -327,6 +331,19 @@ const server=http.createServer(async(req,res)=>{
         if(action==='delete') return json(res,200,{ok:true,...({tasks:deleteTask,routines:deleteRoutine,transactions:deleteTransaction,shortcuts:deleteShortcut})[module](id)});
         if(module==='tasks') return json(res,200,{ok:true,...toggleTask(id,!!data.done)});
         if(module==='routines') return json(res,200,{ok:true,...routineDay(id,data.day,!!data.done)});
+      }
+      // Refaz a apresentação no idioma pedido (só enquanto a vaga está em revisão).
+      const letterAction=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/letter$/);
+      if(letterAction){
+        const language=data.language;
+        if(!['pt','en'].includes(language))throw Error('Idioma inválido.');
+        const item=get(letterAction[1]);
+        if(!item)throw Error('Oportunidade inexistente.');
+        const prefs=resolveJobPreferences(getJobPreferences());
+        const letter=coverLetter(item,{ portfolio:prefs.portfolio_url, profileSummary:prefs.profile_summary,
+          profileSummaryEn:prefs.profile_summary_en, name:getProfile().name, language });
+        const fields={ cover_letter:letter.cover_letter, ...(item.channel==='email'?{ subject:letter.subject }:{}) };
+        return json(res,200,{ok:true,item:presentOpportunity(edit(item.id,fields))});
       }
       // Funil: inscrição feita no site, etapa, cobrança e adiamento da cobrança.
       const funnelAction=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/(applied|stage|follow-up|snooze)$/);

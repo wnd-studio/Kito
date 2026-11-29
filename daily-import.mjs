@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { ingest, startRun, finishRun, close } from './core.mjs';
 import { assessJob } from './job-match.mjs';
-import { getJobPreferences } from './hub.mjs';
+import { getJobPreferences, getProfile } from './hub.mjs';
 import { prepareApplication } from './application-prep.mjs';
 import { resolveJobPreferences } from './job-preferences.mjs';
 
@@ -34,7 +34,7 @@ try {
   const preferences = resolveJobPreferences(getJobPreferences());
   for (const original of items) {
     try {
-      const item = prepareApplication(original, { portfolio: preferences.portfolio_url, profileSummary: preferences.profile_summary });
+      const item = prepareApplication(original, { portfolio: preferences.portfolio_url, profileSummary: preferences.profile_summary, profileSummaryEn: preferences.profile_summary_en, name: getProfile().name });
       if (!item?.company || !item?.title) throw Error('Empresa e cargo são obrigatórios.');
       const assessment = assessJob(item, new Date(), preferences);
       if (!assessment.accepted) {

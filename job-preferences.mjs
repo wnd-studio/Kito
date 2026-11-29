@@ -19,6 +19,7 @@ export const DEFAULT_JOB_PREFERENCES = Object.freeze({
 export const OPTIONAL_JOB_PREFERENCES = Object.freeze({
   portfolio_url: '',
   profile_summary: '',
+  profile_summary_en: '',
   remote_eligibility: DEFAULT_REMOTE_ELIGIBILITY,
   sources: JOB_SOURCE_IDS
 });
@@ -74,6 +75,12 @@ export function validateJobPreferences(input) {
       throw Error('O resumo do perfil deve ter até 1.200 caracteres.');
     }
     result.profile_summary = input.profile_summary.trim();
+  }
+  if (input.profile_summary_en !== undefined) {
+    if (typeof input.profile_summary_en !== 'string' || input.profile_summary_en.length > 1200) {
+      throw Error('O resumo em inglês deve ter até 1.200 caracteres.');
+    }
+    result.profile_summary_en = input.profile_summary_en.trim();
   }
   if (input.remote_eligibility !== undefined) {
     if (typeof input.remote_eligibility !== 'string' || input.remote_eligibility.length > 750) {
