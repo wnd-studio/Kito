@@ -374,10 +374,10 @@ async function load({silent=false,forceRender=false}={}) {
   for(const el of $$('.user-avatar, .topbar-avatar'))el.textContent=initial;
   const userName=$('.user-text strong');if(userName)userName.textContent=profileName.split(/\s+/)[0]||'Meu Kito';
   const pending=state.counts.pending_review||0;
-  for(const badge of [$('#nav-pending'),$('#topbar-pending')]){
-    badge.textContent=pending;
-    badge.hidden=pending===0;
-  }
+  const navPending=$('#nav-pending');
+  navPending.textContent=pending;
+  navPending.hidden=pending===0;
+  updateNotificationBadge();
   lastLoadedAt=Date.now();
   const bankStatus=state.bankLoadError?' · Bancos indisponíveis':state.bankSyncError&&connectedBanks()?' · Falha na sincronização bancária':' · Dados locais';
   $('#footer-sync').textContent=`${errors.length?'Leitura parcial':'Dados locais consultados'} às ${new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}${bankStatus}`;
@@ -794,6 +794,35 @@ function updateMailBadge() {
   const unread = Number(state.mailStatus?.unread || 0);
   badge.textContent = unread;
   badge.hidden = unread === 0;
+  updateNotificationBadge();
+}
+// Notificações do sino: tudo que pede atenção agora, cada item leva à aba certa.
+function notificationItems() {
+  const items = [];
+  const pending = state.counts?.pending_review || 0;
+  if (pending) items.push({ count:pending, icon:'briefcase', go:'vagas', title:plural(pending, 'vaga para revisar', 'vagas para revisar'), detail:'Confira o anúncio antes de aprovar a candidatura.' });
+  const unread = Number(state.mailStatus?.unread || 0);
+  if (unread) items.push({ count:unread, icon:'mail', go:'correio', title:plural(unread, 'e-mail não lido', 'e-mails não lidos'), detail:'Respostas de recrutadores aparecem no Correio.' });
+  const due = (state.jobs || []).filter(followUpDue);
+  if (due.length) items.push({ count:due.length, icon:'clock', go:'vagas', title:plural(due.length, 'candidatura sem resposta', 'candidaturas sem resposta'), detail:'Passou o prazo de cobrança: ' + due.slice(0, 2).map(j => j.company).join(', ') + (due.length > 2 ? '…' : '') + '.' });
+  const overdue = (state.hub?.tasks || []).filter(t => !t.done && t.due_date && t.due_date.slice(0, 10) < localDay()).length;
+  if (overdue) items.push({ count:overdue, icon:'check', go:'tasks', title:plural(overdue, 'tarefa atrasada', 'tarefas atrasadas'), detail:'Resolva ou reagende.' });
+  const bankErrors = (state.banking?.items || []).filter(i => i.last_error).length;
+  if (bankErrors) items.push({ count:bankErrors, icon:'wallet', go:'finance', title:plural(bankErrors, 'conexão bancária com erro', 'conexões bancárias com erro'), detail:'Abra Finanças e sincronize novamente.' });
+  return items;
+}
+function updateNotificationBadge() {
+  const badge = $('#topbar-pending');
+  if (!badge) return;
+  const total = notificationItems().reduce((sum, n) => sum + n.count, 0);
+  badge.textContent = total;
+  badge.hidden = total === 0;
+}
+function notificationsDialog() {
+  const items = notificationItems();
+  openDialog('Notificações', 'CAIXA DE ENTRADA', items.length
+    ? `<ul class="notification-list">${items.map(n => `<li><button type="button" class="notification-item" data-action="go-${n.go}">${icon(n.icon, 18)}<span><strong>${escapeHTML(n.title)}</strong><small>${escapeHTML(n.detail)}</small></span></button></li>`).join('')}</ul>`
+    : `<p class="bank-dialog-help">Tudo em dia. Nada pedindo sua atenção agora.</p><div class="form-actions"><button type="button" class="button primary" data-action="close-dialog">Fechar</button></div>`);
 }
 function renderMailIfVisible() {
   updateMailBadge();
@@ -1869,6 +1898,7 @@ document.addEventListener('click',async event=>{
     main.querySelector(paused?'.job-preferences-form textarea[name="keywords"]':'.automation-panel .switch-input')?.focus({preventScroll:true});
     return;
   }
+  if(action==='notifications')return notificationsDialog();
   if(action.startsWith('go-')){closeDialog();return navigate(action.slice(3),true,true);}
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();

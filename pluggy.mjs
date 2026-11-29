@@ -24,22 +24,33 @@ export class PluggyError extends Error {
   }
 }
 
-export function createPluggyClient({ fetchImpl = fetch, baseUrl = API_ROOT, getCredentials = () => credentialsProvider() } = {}) {
+export function createPluggyClient({ fetchImpl = fetch, baseUrl = API_ROOT, getCredentials = () => credentialsProvider(), retryDelayMs = 1500 } = {}) {
   let session;
   let revision = credentialsRevision;
   const request = async (path, options = {}, authenticated = true, retry = true) => {
     const headers = { Accept: 'application/json', ...options.headers };
     if (authenticated) headers['X-API-KEY'] = await authenticate();
+    // Consultas (GET) repetem em falha transitória: rede, 429 e 5xx.
+    const idempotent = !options.method || options.method === 'GET';
+    const attempts = idempotent ? 3 : 1;
     let response;
-    try {
-      response = await fetchImpl(new URL(path, baseUrl), {
-        ...options,
-        headers,
-        signal: AbortSignal.timeout(25000),
-        redirect: 'error'
-      });
-    } catch {
-      throw new PluggyError('Não foi possível comunicar com o Pluggy. Verifique sua conexão.');
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        response = await fetchImpl(new URL(path, baseUrl), {
+          ...options,
+          headers,
+          signal: AbortSignal.timeout(25000),
+          redirect: 'error'
+        });
+      } catch {
+        if (attempt < attempts) { await new Promise(r => setTimeout(r, retryDelayMs * attempt)); continue; }
+        throw new PluggyError('Não foi possível comunicar com o Pluggy. Verifique sua conexão.');
+      }
+      if (attempt < attempts && (response.status === 429 || response.status >= 500)) {
+        await new Promise(r => setTimeout(r, retryDelayMs * attempt));
+        continue;
+      }
+      break;
     }
     if (response.status === 401 && authenticated && retry) {
       session = undefined;
@@ -49,7 +60,7 @@ export function createPluggyClient({ fetchImpl = fetch, baseUrl = API_ROOT, getC
       if (response.status === 401 || response.status === 403) throw new PluggyError('Acesso negado pelo Pluggy. Confira as credenciais e a autorização da aplicação.', 401);
       if (response.status === 404) throw new PluggyError('A conexão não foi encontrada nessa aplicação Pluggy.', 404);
       if (response.status === 429) throw new PluggyError('Limite de consultas do Pluggy atingido. Tente novamente mais tarde.', 429);
-      throw new PluggyError('O Pluggy não conseguiu concluir a consulta. Tente novamente mais tarde.');
+      throw new PluggyError(`O Pluggy não conseguiu concluir a consulta (HTTP ${Number(response.status) || '?'} em ${new URL(path, baseUrl).pathname.replace(/\/[0-9a-f-]{36}/gi, '/…')}). Tente novamente mais tarde.`);
     }
     try { return await response.json(); }
     catch { throw new PluggyError('O Pluggy retornou uma resposta inválida.'); }

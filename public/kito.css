@@ -1600,3 +1600,11 @@ body.onb-open { overflow: hidden; }
   .onb-backdrop span, .onb-mark, .onb-rise, .onb-enter, .onb-enter-back { animation: none; }
   .onb-check circle, .onb-check path { animation: none; stroke-dashoffset: 0; }
 }
+
+/* Notificações (popup do sino) */
+.notification-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.notification-item { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 12px 14px; text-align: left;
+  border: 1px solid var(--line, rgba(128,128,128,.25)); border-radius: 12px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.notification-item:hover, .notification-item:focus-visible { background: rgba(128,128,128,.12); }
+.notification-item strong { display: block; }
+.notification-item small { display: block; opacity: .75; margin-top: 2px; }
