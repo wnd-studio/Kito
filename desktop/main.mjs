@@ -57,6 +57,41 @@ function showMainWindow(view = '') {
   if (view) mainWindow.webContents.executeJavaScript(`location.hash = '#${view}'`).catch(() => {});
 }
 
+// Identidade no Windows (nome e ícone na barra de tarefas e nas notificações).
+// O Windows associa a janela ao atalho do Menu Iniciar que tem o mesmo
+// AppUserModelId. O ID antigo (br.net.wnd.central) também está em atalhos do
+// WND Central e do Electron de desenvolvimento, e o Windows exibia "Electron".
+// Por isso o Kito usa um ID só dele e mantém o próprio atalho atualizado.
+const APP_USER_MODEL_ID = app.isPackaged ? 'br.net.wnd.kito' : 'br.net.wnd.kito.dev';
+const APP_DISPLAY_NAME = app.isPackaged ? 'Kito' : 'Kito (dev)';
+const devIconPath = join(projectRoot, 'desktop', 'app-icon.ico');
+
+function windowsAppDetails() {
+  // Empacotado, o ícone vem do próprio executável (o .ico dentro do asar não é
+  // legível pelo Windows). No portátil, startupExecutable é o .exe original,
+  // não a cópia temporária extraída.
+  return app.isPackaged
+    ? { appId:APP_USER_MODEL_ID, appIconPath:startupExecutable, appIconIndex:0,
+        relaunchCommand:`"${startupExecutable}"`, relaunchDisplayName:APP_DISPLAY_NAME }
+    : { appId:APP_USER_MODEL_ID, appIconPath:devIconPath, appIconIndex:0,
+        relaunchCommand:`"${process.execPath}" "${projectRoot}"`, relaunchDisplayName:APP_DISPLAY_NAME };
+}
+
+function ensureStartMenuShortcut() {
+  if (process.platform !== 'win32' || !app.isPackaged || isolatedTestData) return;
+  const path = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Kito.lnk');
+  const wanted = { target:startupExecutable, args:'', icon:startupExecutable, iconIndex:0,
+    appUserModelId:APP_USER_MODEL_ID, description:'Kito · seu dia, num lugar só' };
+  if (existsSync(path)) {
+    try {
+      const current = shell.readShortcutLink(path);
+      if (current.target === wanted.target && current.appUserModelId === wanted.appUserModelId
+        && current.icon === wanted.icon && !current.args) return;
+    } catch { /* atalho ilegível: recria abaixo */ }
+  }
+  if (!shell.writeShortcutLink(path, 'create', wanted)) console.error('Não foi possível criar o atalho do Kito no Menu Iniciar.');
+}
+
 function loginSettings() {
   const supported = process.platform === 'win32' && app.isPackaged && !isolatedTestData;
   return { supported, enabled: supported && app.getLoginItemSettings({
@@ -384,6 +419,8 @@ async function createDesktopWindow() {
     }
   });
 
+  if (process.platform === 'win32') mainWindow.setAppDetails(windowsAppDetails());
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (URL.canParse(url) && new URL(url).origin !== localOrigin) openExternal(url);
     return { action: 'deny' };
@@ -428,7 +465,9 @@ if (hasSingleInstance) {
     return mainWindow.isMaximized();
   });
   app.whenReady().then(async () => {
-    app.setAppUserModelId('br.net.wnd.central');
+    app.setAppUserModelId(APP_USER_MODEL_ID);
+    try { ensureStartMenuShortcut(); }
+    catch (error) { console.error(`Atalho do Menu Iniciar: ${error.message}`); }
     await createDesktopWindow();
     try { initializeStartup(); }
     catch (error) { console.error(`Inicialização com Windows: ${error.message}`); }
