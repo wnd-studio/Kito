@@ -796,34 +796,107 @@ function updateMailBadge() {
   badge.hidden = unread === 0;
   updateNotificationBadge();
 }
-// Notificações do sino: tudo que pede atenção agora, cada item leva à aba certa.
-function notificationItems() {
-  const items = [];
-  const pending = state.counts?.pending_review || 0;
-  if (pending) items.push({ count:pending, icon:'briefcase', go:'vagas', title:plural(pending, 'vaga para revisar', 'vagas para revisar'), detail:'Confira o anúncio antes de aprovar a candidatura.' });
-  const unread = Number(state.mailStatus?.unread || 0);
-  if (unread) items.push({ count:unread, icon:'mail', go:'correio', title:plural(unread, 'e-mail não lido', 'e-mails não lidos'), detail:'Respostas de recrutadores aparecem no Correio.' });
+// Caixa de entrada (sino): grupos do que pede atenção, em painel ancorado no canto direito.
+const NOTIF_TABS = [['all','Todas'],['vagas','Vagas'],['correio','Correio'],['lembretes','Lembretes']];
+let notificationTab = 'all';
+const sinceLabel = iso => { if (!iso || Number.isNaN(Date.parse(iso))) return ''; const d = daysSince(iso); return d === 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`; };
+function notificationGroups() {
+  const groups = [];
+  const pendingJobs = (state.jobs || []).filter(j => j.status === 'pending_review');
+  const pending = Math.max(state.counts?.pending_review || 0, pendingJobs.length);
+  if (pending) groups.push({ tab:'vagas', icon:'briefcase', tone:'blue', title:'Vagas para revisar', sub:'Confira o anúncio antes de aprovar', go:'vagas', count:pending,
+    rows: pendingJobs.map(j => ({ key:`job:${j.id}`, tile:companyTile(j.company), title:j.title, meta:`${j.company || ''}${Number.isInteger(j.match_score) ? ` · ${j.match_score}/100 aderência` : ''}`, time:sinceLabel(j.created_at), action:'job-detail', id:j.id })) });
   const due = (state.jobs || []).filter(followUpDue);
-  if (due.length) items.push({ count:due.length, icon:'clock', go:'vagas', title:plural(due.length, 'candidatura sem resposta', 'candidaturas sem resposta'), detail:'Passou o prazo de cobrança: ' + due.slice(0, 2).map(j => j.company).join(', ') + (due.length > 2 ? '…' : '') + '.' });
-  const overdue = (state.hub?.tasks || []).filter(t => !t.done && t.due_date && t.due_date.slice(0, 10) < localDay()).length;
-  if (overdue) items.push({ count:overdue, icon:'check', go:'tasks', title:plural(overdue, 'tarefa atrasada', 'tarefas atrasadas'), detail:'Resolva ou reagende.' });
-  const bankErrors = (state.banking?.items || []).filter(i => i.last_error).length;
-  if (bankErrors) items.push({ count:bankErrors, icon:'wallet', go:'finance', title:plural(bankErrors, 'conexão bancária com erro', 'conexões bancárias com erro'), detail:'Abra Finanças e sincronize novamente.' });
-  return items;
+  if (due.length) groups.push({ tab:'vagas', icon:'clock', tone:'orange', title:'Candidaturas sem resposta', sub:'Hora de cobrar com uma mensagem curta', go:'vagas', count:due.length,
+    rows: due.map(j => ({ key:`fu:${j.id}:${j.follow_ups || 0}`, tile:companyTile(j.company), title:j.company || j.title, meta:j.title, time:`enviada ${sinceLabel(j.last_follow_up_at || j.submitted_at)}`, action:'follow-up', id:j.id })) });
+  const unread = Number(state.mailStatus?.unread || 0);
+  if (unread) groups.push({ tab:'correio', icon:'mail', tone:'indigo', title:'Correio', sub:'Respostas de recrutadores', go:'correio', count:unread,
+    rows: [{ key:`mail:${unread}`, tile:iconTile('mail','indigo',{round:true}), title:plural(unread, 'e-mail não lido', 'e-mails não lidos'), meta:'Abrir o Correio do Kito', time:'', action:'go-correio' }] });
+  const overdue = (state.hub?.tasks || []).filter(t => !t.done && t.due_date && t.due_date.slice(0, 10) < localDay());
+  if (overdue.length) groups.push({ tab:'lembretes', icon:'check', tone:'red', title:'Tarefas atrasadas', sub:'Resolva ou reagende', go:'tasks', count:overdue.length,
+    rows: overdue.map(t => ({ key:`task:${t.id}`, tile:iconTile('check','red',{round:true}), title:t.title, meta:`Prazo: ${t.due_date.slice(0, 10).split('-').reverse().join('/')}`, time:sinceLabel(t.due_date.slice(0, 10) + 'T12:00:00'), action:'go-tasks' })) });
+  const banks = (state.banking?.items || []).filter(i => i.last_error);
+  if (banks.length) groups.push({ tab:'lembretes', icon:'wallet', tone:'green', title:'Conexões bancárias com erro', sub:'Abra Finanças e sincronize novamente', go:'finance', count:banks.length,
+    rows: banks.map(b => ({ key:`bank:${b.id}:${b.last_error}`, tile:iconTile('bank','green',{round:true}), title:b.institution || 'Instituição', meta:b.last_error, time:sinceLabel(b.last_synced_at), action:'go-finance' })) });
+  return groups;
+}
+// "Marcar tudo como visto" guarda as chaves vistas neste aparelho; o contador mostra só o que é novo.
+function seenNotifications() { try { return new Set(JSON.parse(localStorage.getItem('kito.notificationsSeen') || '[]')); } catch { return new Set(); } }
+// Uma chave por pendência: quando a contagem supera as linhas (lista ainda não carregada, e-mails), completa com chaves numeradas.
+function notificationKeys() {
+  return notificationGroups().flatMap(g => {
+    const keys = g.rows.map(r => r.key);
+    for (let i = keys.length; i < g.count; i++) keys.push(`${g.go}:${g.icon}:${i + 1}`);
+    return keys;
+  });
 }
 function updateNotificationBadge() {
   const badge = $('#topbar-pending');
   if (!badge) return;
-  const total = notificationItems().reduce((sum, n) => sum + n.count, 0);
-  badge.textContent = total;
+  const seen = seenNotifications();
+  const total = notificationKeys().filter(k => !seen.has(k)).length;
+  badge.textContent = total > 99 ? '99+' : total;
   badge.hidden = total === 0;
 }
-function notificationsDialog() {
-  const items = notificationItems();
-  openDialog('Notificações', 'CAIXA DE ENTRADA', items.length
-    ? `<ul class="notification-list">${items.map(n => `<li><button type="button" class="notification-item" data-action="go-${n.go}">${icon(n.icon, 18)}<span><strong>${escapeHTML(n.title)}</strong><small>${escapeHTML(n.detail)}</small></span></button></li>`).join('')}</ul>`
-    : `<p class="bank-dialog-help">Tudo em dia. Nada pedindo sua atenção agora.</p><div class="form-actions"><button type="button" class="button primary" data-action="close-dialog">Fechar</button></div>`);
+function notificationPanelHTML() {
+  const groups = notificationGroups();
+  const seen = seenNotifications();
+  const shown = groups.filter(g => notificationTab === 'all' || g.tab === notificationTab);
+  const tabCount = tab => groups.filter(g => tab === 'all' || g.tab === tab).reduce((s, g) => s + g.count, 0);
+  const row = r => `<button type="button" class="notif-row ${seen.has(r.key) ? 'is-seen' : ''}" data-action="${r.action}" ${r.id != null ? `data-id="${escapeHTML(String(r.id))}"` : ''}>${r.tile}<span class="notif-row-text"><span class="notif-row-top"><strong>${escapeHTML(r.title || '')}</strong>${r.time ? `<time>${escapeHTML(r.time)}</time>` : ''}</span><small>${escapeHTML(r.meta || '')}</small></span></button>`;
+  const card = g => `<article class="notif-card"><header class="notif-card-head">${iconTile(g.icon, g.tone)}<span class="notif-card-title"><strong>${escapeHTML(g.title)}</strong><small>${escapeHTML(g.sub)}</small></span><button type="button" class="notif-icon-btn" data-action="go-${g.go}" aria-label="Abrir ${escapeHTML(g.title)}" title="Abrir">${icon('chevron', 16)}</button></header>
+    <div class="notif-card-body">${g.rows.slice(0, 4).map(row).join('')}${g.rows.length > 4 ? `<button type="button" class="notif-more" data-action="go-${g.go}">Ver mais ${g.rows.length - 4}</button>` : ''}</div></article>`;
+  const unseen = notificationKeys().some(k => !seen.has(k));
+  return `<header class="notif-head"><span class="notif-head-title">${icon('inbox', 20)}<strong>Caixa de entrada</strong></span>
+      <span class="notif-head-actions"><button type="button" class="notif-icon-btn" data-notif="seen" aria-label="Marcar tudo como visto" title="Marcar tudo como visto" ${unseen ? '' : 'disabled'}>${icon('check', 16)}</button><button type="button" class="notif-icon-btn" data-notif="close" aria-label="Fechar" title="Fechar">${icon('close', 16)}</button></span></header>
+    <nav class="notif-tabs" role="tablist" aria-label="Filtrar notificações">${NOTIF_TABS.map(([id, label]) => { const n = tabCount(id); return `<button type="button" role="tab" class="notif-tab" data-notif-tab="${id}" aria-selected="${notificationTab === id}">${label}${n ? `<span>${n}</span>` : ''}</button>`; }).join('')}</nav>
+    <div class="notif-scroll">${shown.length ? shown.map(card).join('') : `<div class="notif-empty">${iconTile('check', 'green', { size:'lg', round:true })}<strong>Tudo em dia</strong><small>Nada pedindo sua atenção aqui.</small></div>`}</div>`;
 }
+function closeNotifications({ restoreFocus = false } = {}) {
+  const panel = $('#notification-panel');
+  if (!panel) return;
+  panel.remove();
+  const bell = $('.notification-button');
+  bell?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) bell?.focus();
+}
+function toggleNotifications() {
+  if ($('#notification-panel')) return closeNotifications({ restoreFocus: true });
+  const bell = $('.notification-button');
+  const panel = document.createElement('section');
+  panel.id = 'notification-panel';
+  panel.className = 'notification-panel';
+  panel.tabIndex = -1;
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'Caixa de entrada');
+  panel.innerHTML = notificationPanelHTML();
+  const rect = bell.getBoundingClientRect();
+  panel.style.top = `${Math.round(rect.bottom + 8)}px`;
+  panel.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`;
+  panel.addEventListener('click', event => {
+    const tab = event.target.closest('[data-notif-tab]');
+    if (tab) { notificationTab = tab.dataset.notifTab; panel.innerHTML = notificationPanelHTML(); panel.querySelector(`[data-notif-tab="${notificationTab}"]`)?.focus(); return; }
+    const ctl = event.target.closest('[data-notif]');
+    if (ctl?.dataset.notif === 'close') return closeNotifications({ restoreFocus: true });
+    if (ctl?.dataset.notif === 'seen') {
+      try { localStorage.setItem('kito.notificationsSeen', JSON.stringify(notificationKeys())); } catch {}
+      panel.innerHTML = notificationPanelHTML(); updateNotificationBadge(); toast('Tudo marcado como visto.'); return;
+    }
+    // Ações dos itens seguem para o listener global (abrir vaga, cobrar, ir à aba); o painel fecha.
+    if (event.target.closest('[data-action]')) closeNotifications();
+  });
+  document.body.append(panel);
+  bell.setAttribute('aria-expanded', 'true');
+  (panel.querySelector('[aria-selected="true"]') || panel).focus();
+}
+document.addEventListener('click', event => {
+  const panel = $('#notification-panel');
+  if (panel && !panel.contains(event.target) && !event.target.closest('.notification-button')) closeNotifications();
+}, true);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('#notification-panel')) { event.preventDefault(); event.stopPropagation(); closeNotifications({ restoreFocus: true }); }
+}, true);
+window.addEventListener('resize', () => closeNotifications());
 function renderMailIfVisible() {
   updateMailBadge();
   if (state.view === 'correio' && state.hub && !editingInProgress()) render();
@@ -1898,8 +1971,8 @@ document.addEventListener('click',async event=>{
     main.querySelector(paused?'.job-preferences-form textarea[name="keywords"]':'.automation-panel .switch-input')?.focus({preventScroll:true});
     return;
   }
-  if(action==='notifications')return notificationsDialog();
-  if(action.startsWith('go-')){closeDialog();return navigate(action.slice(3),true,true);}
+  if(action==='notifications')return toggleNotifications();
+  if(action.startsWith('go-')){closeDialog();closeNotifications();return navigate(action.slice(3),true,true);}
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
   if(action==='edit-space')return addDialog('space-edit');
