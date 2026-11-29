@@ -24,7 +24,7 @@ job-preferences.mjs   Preferências de vagas (defaults e validação)
 application-prep.mjs  Gera apresentação padrão e assunto
 daily-import.mjs      Importa JSON/NDJSON de busca externa (automação Codex)
 cli.mjs               Comandos de linha para a fila de vagas (list, claim, submitted, ...)
-public/               Interface web: index.html + app.js (monolítico, ~1500 linhas) + CSS em 4 camadas
+public/               Interface web: index.html + app.js (monolítico, ~2100 linhas) + onboarding.js (entrevista inicial) + CSS (kito.css é a camada carregada)
 mobile/               App Capacitor (Vite). src/main.js (UI) e src/model.js (modelo + backup v1). Dados no aparelho, sem ligação com o SQLite do desktop
 tests/                node:test (npm test). browser-smoke.cjs e desktop-window-smoke.cjs exigem Edge/Playwright
 docs/GUIA.md          Guia de uso e desenvolvimento
@@ -39,7 +39,7 @@ Fluxo de dados: `app.js` → `fetch` (JSON, CSRF) → `server.mjs` → módulo d
 npm ci
 npm run desktop      # Electron em desenvolvimento
 npm start            # só servidor; abra o link de acesso de uso único impresso no console (http://127.0.0.1:4517/?token=…)
-npm test             # 50 testes Node (servidor, Gmail, Pluggy, vagas, finanças, hub)
+npm test             # testes Node (servidor, Gmail, Pluggy, vagas, finanças, hub)
 cd mobile; npm ci; npm test; npm run build
 ```
 
@@ -76,6 +76,9 @@ Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem d
 
 ## Pontos de atenção (levantados em 28/11/2026)
 
+- Entrevista inicial: `public/onboarding.js` (usa os globais de `app.js`) → `POST /api/onboarding` → `completeOnboarding` em `hub.mjs` (valida tudo, grava numa transação). Abre quando `getProfile().onboarded` é falso; bancos com dados contam como já entrevistados. O teste de UI percorre a entrevista num banco novo.
+- Diagnóstico da busca: `runSearch` registra o motivo de cada exclusão (`REASONS`) e salva em `runs.details`; o histórico e a faixa da busca automática abrem esses detalhes.
+- Versões: toda atualização sobe o patch em `package.json`/`package-lock.json`, vira tag `vX.Y.Z` e release no GitHub com `Kito Setup X.Y.Z.exe` e `Kito X.Y.Z.exe` (`npm run build:win`). Arquivo novo importado pelo app precisa entrar em `build.files` (o teste `build-files` acusa).
 - Automação (busca diária e lembretes) só roda no aplicativo Windows (`desktop/main.mjs`), não em `npm start`. Estado em `hub_preferences` (`automation`, `automation_state`).
 - Fonte nova: adicionar em `job-sources/index.mjs`, em `JOB_SOURCE_IDS` e em `JOB_SOURCES` (`public/app.js`). `upgradeSources` liga a fonte para quem já tinha lista salva.
 - `public/app.js` é um arquivo único grande; `render()` refaz a view inteira a cada atualização. Ao mexer, preserve foco e seleção (ver `load()`).

@@ -361,6 +361,11 @@ async function load({silent=false,forceRender=false}={}) {
     if(silent)return false;
     throw Error('Não foi possível carregar os dados locais.');
   }
+  // Nome da entrevista inicial na barra lateral e no avatar do topo.
+  const profileName=state.hub?.profile?.name||'';
+  const initial=(profileName.trim()[0]||'K').toLocaleUpperCase('pt-BR');
+  for(const el of $$('.user-avatar, .topbar-avatar'))el.textContent=initial;
+  const userName=$('.user-text strong');if(userName)userName.textContent=profileName.split(/\s+/)[0]||'Meu Kito';
   const pending=state.counts.pending_review||0;
   for(const badge of [$('#nav-pending'),$('#topbar-pending')]){
     badge.textContent=pending;
@@ -657,7 +662,7 @@ function overviewView(){
   const todayLabel=today.charAt(0).toUpperCase()+today.slice(1);
   return `<section class="dashboard-intro">
     <div class="intro-content">
-      <h1>${greeting}</h1>
+      <h1>${greeting}${state.hub.profile?.name?`, ${escapeHTML(state.hub.profile.name.split(/\s+/)[0])}`:''}</h1>
       <p>${escapeHTML(todayLabel)}. Você tem ${summaryText}.</p>
     </div>
     <div class="intro-actions">${button('Nova tarefa','add-task','plus')}${button('Ver vagas','go-vagas','briefcase','button outline')}</div>
@@ -738,7 +743,7 @@ function autoSearchNote(){
   const paused=a.daily_search&&a.last_search?.status==='config';
   const status=a.daily_search?`Busca automática todo dia às ${escapeHTML(a.search_time)}`:'Busca automática desligada';
   const detail=a.daily_search?lastSearchText(a.last_search):'Ligue para receber vagas todas as manhãs';
-  return `<div class="auto-search-note ${paused?'is-warning':''} ${a.daily_search?'':'is-off'}" role="status">${icon('clock',15)}<span><strong>${status}</strong>${detail?`<small>${escapeHTML(detail)}</small>`:''}</span><button type="button" class="auto-search-action" data-action="go-automation">${a.daily_search&&!paused?'Ajustar':paused?'Definir áreas':'Ligar'}</button></div>`;
+  return `<div class="auto-search-note ${paused?'is-warning':''} ${a.daily_search?'':'is-off'}" role="status">${icon('clock',15)}<span><strong>${status}</strong>${detail?`<small>${escapeHTML(detail)}</small>`:''}</span>${a.daily_search&&a.last_search?.status==='ok'?'<button type="button" class="auto-search-action" data-action="last-auto-run">Detalhes</button>':''}<button type="button" class="auto-search-action" data-action="go-automation">${a.daily_search&&!paused?'Ajustar':paused?'Definir áreas':'Ligar'}</button></div>`;
 }
 
 function jobsView(){
@@ -1311,6 +1316,7 @@ function settingsView(){
     <div class="layout-editor">${layoutColumnMarkup('main','Coluna principal','Área mais larga')}${layoutColumnMarkup('aside','Coluna lateral','Resumo e informações rápidas')}</div>
   </section>
   <section class="panel settings-panel">${cardHeading('Módulos do Kito')}<p class="panel-description">Ative ou oculte os módulos do menu. Seus dados são preservados.</p><div class="settings-list">${Object.entries(moduleLabels).map(([key,label])=>`<label class="settings-row"><span><strong>${label}</strong><small>${({tasks:'Listas e prioridades',routine:'Hábitos e atividades diárias',finance:'Entradas, despesas e saldo mensal',pc:'Informações do computador',shortcuts:'Links frequentes'})[key]}</small></span><input type="checkbox" class="switch-input" data-action="toggle-module" data-module-name="${key}" ${modules[key]?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>`).join('')}</div></section>
+  <section class="panel settings-panel">${cardHeading('Entrevista inicial')}<p class="panel-description">Responda de novo às perguntas do primeiro uso para atualizar suas áreas, cidade, rotina e horários. Atividades que já existem não são duplicadas.</p><button type="button" class="button outline" data-action="restart-onboarding">${icon('refresh',16)} Refazer a entrevista</button></section>
   <section class="panel settings-panel settings-about">${cardHeading('Sobre o Kito')}<div class="spec-row"><span>Armazenamento</span><strong>SQLite · local</strong></div><div class="spec-row"><span>Privacidade</span><strong>Seus dados ficam neste computador</strong></div><div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div></section>`;
 }
 
@@ -1526,21 +1532,55 @@ function confirmEmailApplication(job, values){
     buttons[0].focus();
   });
 }
+// Uma dica por vez, para o motivo mais frequente que o usuário consegue resolver.
+const DIAGNOSTIC_TIPS=[
+  [/^Remota, mas não aceita/,'Muitas vagas remotas pedem outro país. Se você pode trabalhar para fora, acrescente termos em "Regiões aceitas em vagas remotas".'],
+  [/^Presencial fora das suas cidades/,'Acrescente cidades vizinhas em "Cidades ou regiões aceitas" ou marque "Somente vagas remotas".'],
+  [/^Aderência abaixo/,'Baixe um pouco a "Pontuação mínima" para ver mais resultados.'],
+  [/^Cargo de liderança/,'Desmarque "Ignorar cargos seniores e de liderança" se quiser ver essas vagas.'],
+  [/^Termo excluído/,'Revise os "Termos a evitar": algum pode estar cortando vagas boas.'],
+  [/^Cargo fora das suas áreas/,'Quase tudo ficou fora da sua área. Acrescente cargos parecidos às palavras-chave (ex.: "videomaker", "animador").'],
+  [/^Limite de/,'A busca atingiu o limite desta rodada. Busque de novo mais tarde para ver o restante.']
+];
+function diagnosticsMarkup(diag){
+  const reasons=(diag?.reasons||[]).filter(r=>r.reason!=='Repetida em outra fonte'&&r.reason!=='Já estava no Kito');
+  if(!reasons.length)return '';
+  const top=reasons.slice(0,5),max=Math.max(...top.map(r=>r.count),1);
+  const tip=DIAGNOSTIC_TIPS.find(([pattern])=>pattern.test(reasons[0].reason)&&(reasons[0].reason!=='Cargo fora das suas áreas'||reasons.length===1||reasons[0].count>reasons.reduce((s,r)=>s+r.count,0)*0.95))?.[1]
+    ||DIAGNOSTIC_TIPS.find(([pattern])=>reasons.slice(0,3).some(r=>r.reason!=='Cargo fora das suas áreas'&&pattern.test(r.reason)))?.[1]||'';
+  const samples=diag.samples||[];
+  return `<section class="search-diagnostics" aria-labelledby="diag-title">
+    <h3 id="diag-title">Por que vagas ficaram de fora</h3>
+    <ul class="reason-bars">${top.map(r=>`<li><span class="reason-label">${escapeHTML(r.reason.replace(/\.$/,''))}</span><span class="reason-count">${r.count}</span><progress class="progress-meter compact reason-meter" value="${Math.max(2,Math.round(r.count/max*100))}" max="100" aria-hidden="true"></progress></li>`).join('')}</ul>
+    ${tip?`<p class="diagnostic-tip">${icon('spark',15)}<span>${escapeHTML(tip)}</span></p>`:''}
+    ${samples.length?`<details class="reason-samples"><summary>Vagas da sua área que não entraram <span>${samples.length}</span></summary><div class="reason-sample-list">${samples.map(s=>`<div class="reason-sample"><div><strong>${escapeHTML(s.title)}</strong><small>${escapeHTML([s.company,s.source,s.location].filter(Boolean).join(' · '))}</small><em>${escapeHTML(s.reason)}</em></div>${/^https:\/\//.test(s.url)?`<a class="button outline small" href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',13)}</a>`:''}</div>`).join('')}</div></details>`:''}
+  </section>`;
+}
+function parseRunDetails(run){try{return run?.details?JSON.parse(run.details):null;}catch{return null;}}
+function runDetailsDialog(id){
+  const run=(state.activity?.runs||[]).find(r=>String(r.id)===String(id));
+  const details=parseRunDetails(run);
+  if(!run||!details)return toast('Esta busca não tem detalhes salvos.','error');
+  searchResultDialog({found:run.found,added:run.added,excluded:details.excluded,duplicates:details.duplicates,sources:details.sources,diagnostics:details.diagnostics},
+    `${details.trigger==='auto'?'Busca automática':'Busca manual'} · ${fmtTime(run.started_at)}`);
+}
 // Resultado da busca por fonte: encontradas, novas, erros e fontes puladas pelo intervalo mínimo.
-function searchResultDialog(result){
+function searchResultDialog(result,title='Resultado da busca'){
   const sources=result.sources||[];
-  openDialog('Resultado da busca','VAGAS',`<div class="search-result">
+  openDialog(title,'VAGAS',`<div class="search-result">
     <div class="search-result-summary">${metricCard({icon:'briefcaseSearch',tone:'blue',label:'Anúncios analisados',value:String(result.found||0)})}${metricCard({icon:'spark',tone:'green',label:'Vagas novas',value:String(result.added||0)})}${metricCard({icon:'dots',tone:'gray',label:'Fora do perfil ou repetidas',value:String((result.excluded||0)+(result.duplicates||0))})}</div>
+    ${diagnosticsMarkup(result.diagnostics)}
+    <details class="search-sources-wrap" ${!result.diagnostics?.reasons?.length||sources.some(s=>s.error&&!s.skipped)?'open':''}><summary>Fontes consultadas <span>${sources.length}</span>${sources.some(s=>s.error&&!s.skipped)?'<em>com falha</em>':''}</summary>
     <div class="list-plain search-sources">${sources.map(s=>{
       const tone=s.error?'red':s.skipped?'gray':s.added?'green':'blue';
       const status=s.error?`Falhou: ${s.error}`:s.skipped?'Consultada há pouco. Tente de novo mais tarde.':`${s.found} anúncios · ${s.added} ${s.added===1?'nova':'novas'} · ${s.duplicates||0} repetidas · ${s.excluded||0} fora do perfil`;
       return `<div class="list-row">${iconTile(s.error?'close':s.skipped?'clock':'check',tone,{round:true,size:'sm'})}<div class="row-body"><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(status)}</small></div></div>`;
-    }).join('')}</div>
-    ${result.added?'':'<p class="bank-dialog-help">Nenhuma vaga nova dentro do seu perfil. Ajuste as palavras-chave ou a pontuação mínima em Preferências para ampliar a busca.</p>'}
+    }).join('')}</div></details>
+    ${result.added||result.diagnostics?.reasons?.length?'':'<p class="bank-dialog-help">Nenhuma vaga nova dentro do seu perfil. Ajuste as palavras-chave ou a pontuação mínima em Preferências para ampliar a busca.</p>'}
     <div class="form-actions">${button('Preferências','go-settings','settings','button outline')}${result.added?button('Revisar vagas novas','go-vagas','check','button primary'):'<button type="button" class="button primary" data-action="close-dialog">Fechar</button>'}</div>
   </div>`);
 }
-function historyDialog(){const h=state.activity||{runs:[],events:[]};openDialog('Histórico de buscas','EXECUÇÕES',`<div class="history-block"><h3>Execuções recentes</h3>${h.runs.length?h.runs.map(r=>`<div class="history-row"><span>${fmtTime(r.started_at)}</span><strong>${r.status==='completed'?'Concluída':r.status==='running'?'Em andamento':'Falhou'}</strong><small>${r.added} novas · ${r.found} encontradas</small></div>`).join(''):'<p class="empty-small">Nenhuma execução registrada neste banco de dados.</p>'}</div><div class="history-block"><h3>Atividade das vagas</h3>${h.events.length?h.events.slice(0,12).map(r=>`<div class="history-row"><span>${fmtTime(r.created_at)}</span><strong>${text(r.type)}</strong><small>${text(r.detail)}</small></div>`).join(''):'<p class="empty-small">Sem atividades registradas.</p>'}</div>`);}
+function historyDialog(){const h=state.activity||{runs:[],events:[]};openDialog('Histórico de buscas','EXECUÇÕES',`<div class="history-block"><h3>Execuções recentes</h3>${h.runs.length?h.runs.map(r=>{const details=parseRunDetails(r);const kind=details?.trigger==='auto'?' · automática':'';const inner=`<span>${fmtTime(r.started_at)}</span><strong>${r.status==='completed'?'Concluída':r.status==='running'?'Em andamento':'Falhou'}${kind}</strong><small>${r.added} novas · ${r.found} encontradas</small>`;return details?`<button type="button" class="history-row is-clickable" data-action="run-details" data-id="${r.id}" aria-label="Ver detalhes da busca de ${fmtTime(r.started_at)}">${inner}${icon('chevron',14)}</button>`:`<div class="history-row">${inner}</div>`;}).join(''):'<p class="empty-small">Nenhuma execução registrada neste banco de dados.</p>'}</div><div class="history-block"><h3>Atividade das vagas</h3>${h.events.length?h.events.slice(0,12).map(r=>`<div class="history-row"><span>${fmtTime(r.created_at)}</span><strong>${text(r.type)}</strong><small>${text(r.detail)}</small></div>`).join(''):'<p class="empty-small">Sem atividades registradas.</p>'}</div>`);}
 
 async function mutate(action, id, payload={}){await api(`/api/${action}/${id}`,payload);await load();}
 async function withBusy(el, work){if(el?.disabled)return;try{if(el)el.disabled=true;await work();}catch(error){toast(error.message,'error');}finally{if(el)el.disabled=false;}}
@@ -1775,6 +1815,12 @@ document.addEventListener('click',async event=>{
     await api(`/api/spaces/${target.dataset.space}/items/${id}/delete`,{});await load();toast('Bloco excluído.');
   });
   if(action==='history')return historyDialog();
+  if(action==='run-details')return runDetailsDialog(target.dataset.id);
+  if(action==='restart-onboarding')return window.kitoOnboarding?.open({restart:true});
+  if(action==='last-auto-run'){
+    const run=(state.activity?.runs||[]).find(r=>parseRunDetails(r)?.trigger==='auto');
+    return run?runDetailsDialog(run.id):historyDialog();
+  }
   if(action==='search-new-jobs'){
     if(target.disabled)return;
     target.disabled=true;target.classList.add('is-busy');
@@ -2039,6 +2085,8 @@ window.addEventListener('hashchange',()=>navigate(location.hash.slice(1),false,t
 state.view=labels[location.hash.slice(1)]?location.hash.slice(1):'overview';
 load().then(()=>{
   navigate(state.view);
+  // Primeira vez: entrevista inicial (public/onboarding.js).
+  if(state.hub?.profile&&!state.hub.profile.onboarded)window.kitoOnboarding?.open();
   refreshMail().catch(()=>{});
   refreshVisibleData().catch(()=>{});
 }).catch(err=>{main.innerHTML=empty('Não foi possível abrir o Kito',escapeHTML(err.message));toast(err.message,'error');});

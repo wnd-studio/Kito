@@ -64,20 +64,58 @@ async function verifyListing(fetchImpl, source, job) {
   return fallback('título não aparece no HTML da página');
 }
 
-// Pré-triagem barata, antes de abrir a página do anúncio.
+// Motivos do diagnóstico. OFF_AREA é o caso comum e não gera amostra (seria ruído).
+export const REASONS = Object.freeze({
+  INCOMPLETE: 'Anúncio sem cargo, empresa ou link',
+  OFF_AREA: 'Cargo fora das suas áreas',
+  REMOTE_REGION: 'Remota, mas não aceita candidatos do Brasil',
+  REMOTE_ONLY: 'Presencial (você escolheu só remotas)',
+  ONSITE_REGION: 'Presencial fora das suas cidades',
+  REPEATED: 'Repetida em outra fonte',
+  SOURCE_LIMIT: 'Limite de conferências por fonte nesta busca',
+  RUN_LIMIT: 'Limite de vagas novas por busca',
+  UNVERIFIED: 'Anúncio removido ou não confirmado',
+  ALREADY: 'Já estava no Kito'
+});
+
+// Pré-triagem barata, antes de abrir a página do anúncio. Devolve '' ou o motivo.
 function candidate(job, preferences, keywords, localities, source) {
-  if (!job.title || !job.company || !job.url) return false;
+  if (!job.title || !job.company || !job.url) return REASONS.INCOMPLETE;
   // O cargo precisa citar uma das áreas escolhidas ou um cargo equivalente; menções soltas
   // na descrição geram ruído. Fontes com categorias de cargo específicas (tagMatch) também
   // valem pela categoria; categorias amplas ("Design", "Marketing") não.
   const title = fold(job.title);
   const tags = source?.tagMatch ? fold((job.tags || []).join(' | ')).replace(/-/g, ' ') : '';
-  if (!keywords.some(term => containsTerm(title, term) || (tags && containsTerm(tags, term)))) return false;
-  if (job.remote) return remoteEligible(job.location, preferences.remote_eligibility);
-  if (preferences.remote_only) return false;
+  if (!keywords.some(term => containsTerm(title, term) || (tags && containsTerm(tags, term)))) return REASONS.OFF_AREA;
+  if (job.remote) return remoteEligible(job.location, preferences.remote_eligibility) ? '' : REASONS.REMOTE_REGION;
+  if (preferences.remote_only) return REASONS.REMOTE_ONLY;
   // Vagas presenciais só entram quando ficam numa região escolhida.
   const place = fold(job.location);
-  return localities.some(term => place.includes(term));
+  return localities.some(term => place.includes(term)) ? '' : REASONS.ONSITE_REGION;
+}
+
+// Junta os motivos de exclusão da busca: contagem por motivo e amostras das vagas da
+// área do usuário que ficaram de fora (para ele ajustar as preferências).
+function diagnostics() {
+  const counts = new Map();
+  const samples = [];
+  const sampled = new Set();
+  return {
+    skip(entry, reason, job = null, source = null) {
+      entry.excluded++;
+      counts.set(reason, (counts.get(reason) || 0) + 1);
+      const key = job ? `${fold(job.company)}|${comparableTitle(job.title)}` : '';
+      if (job && source && reason !== REASONS.OFF_AREA && reason !== REASONS.INCOMPLETE && samples.length < 40 && !sampled.has(key)) {
+        sampled.add(key);
+        samples.push({ title: String(job.title).slice(0, 160), company: String(job.company).slice(0, 120), source: source.name,
+          url: String(job.url).slice(0, 500), location: String(job.location || '').slice(0, 120), reason: String(reason).slice(0, 200) });
+      }
+    },
+    count(reason) { counts.set(reason, (counts.get(reason) || 0) + 1); },
+    result() {
+      return { reasons: [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count), samples };
+    }
+  };
 }
 
 // Erro de configuração (sem palavras-chave ou sem fontes): repetir não adianta.
@@ -106,6 +144,7 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
   const label = trigger === 'auto' ? 'Busca automática diária' : 'Busca manual pelo Kito';
   const runId = startRun(`${label} · ${enabled.map(source => source.name).join(', ')}`);
   const totals = { found: 0, added: 0, duplicates: 0, excluded: 0 };
+  const diag = diagnostics();
   const report = enabled.map(source => ({ id: source.id, name: source.name, found: 0, added: 0, duplicates: 0, excluded: 0, error: '', skipped: false }));
   try {
     const listings = await Promise.all(enabled.map(async (source, index) => {
@@ -142,20 +181,21 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
       const entry = report[index];
       let selected = 0;
       for (const job of listings[index]) {
-        if (!candidate(job, prefs, keywords, localities, source)) { entry.excluded++; continue; }
+        const reason = candidate(job, prefs, keywords, localities, source);
+        if (reason) { diag.skip(entry, reason, job, source); continue; }
         const signature = `${fold(job.company).replace(/[^a-z0-9]+/g, ' ').trim()}|${comparableTitle(job.title)}`;
-        if (seen.has(signature)) { entry.duplicates++; continue; }
+        if (seen.has(signature)) { entry.duplicates++; diag.count(REASONS.REPEATED); continue; }
         seen.add(signature);
-        if (selected >= MAX_VERIFICATIONS_PER_SOURCE) { entry.excluded++; continue; }
+        if (selected >= MAX_VERIFICATIONS_PER_SOURCE) { diag.skip(entry, REASONS.SOURCE_LIMIT, job, source); continue; }
         selected++;
         queue.push({ source, entry, job });
       }
     });
 
     await mapLimit(queue, VERIFY_CONCURRENCY, async ({ source, entry, job }) => {
-      if (totals.added >= MAX_ADDED_PER_RUN) { entry.excluded++; return; }
+      if (totals.added >= MAX_ADDED_PER_RUN) { diag.skip(entry, REASONS.RUN_LIMIT, job, source); return; }
       const verified = await verifyListing(fetchImpl, source, job);
-      if (!verified) { entry.excluded++; return; }
+      if (!verified) { diag.skip(entry, REASONS.UNVERIFIED, job, source); return; }
       const verifiedUrl = verified.url;
       const checkedAt = at.toISOString();
       const evidence = verified.method === 'page'
@@ -178,15 +218,15 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
       };
       const prepared = prepareApplication(original, { portfolio: prefs.portfolio_url, profileSummary: prefs.profile_summary });
       const assessment = assessJob(prepared, at, prefs);
-      if (!assessment.accepted) { entry.excluded++; return; }
+      if (!assessment.accepted) { diag.skip(entry, assessment.reason, job, source); return; }
       prepared.match_reason = assessment.highlights.length
         ? `${assessment.highlights.join(' · ')}. Confira os requisitos antes de candidatar-se.`
         : 'Compatível com as preferências salvas. Confira os requisitos antes de candidatar-se.';
-      if (totals.added >= MAX_ADDED_PER_RUN) { entry.excluded++; return; }
+      if (totals.added >= MAX_ADDED_PER_RUN) { diag.skip(entry, REASONS.RUN_LIMIT, job, source); return; }
       const result = ingest({ ...prepared, match_score: assessment.score,
         match_highlights: { highlights: assessment.highlights, matched_keywords: assessment.matched_keywords } });
       if (result.created) { entry.added++; totals.added++; }
-      else entry.duplicates++;
+      else { entry.duplicates++; diag.count(REASONS.ALREADY); }
     });
 
     totals.duplicates = report.reduce((sum, entry) => sum + entry.duplicates, 0);
@@ -194,13 +234,17 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
     const notes = report.map(entry => entry.error
       ? `${entry.name}: ${entry.error}`
       : `${entry.name}: ${entry.added} novas, ${entry.duplicates} repetidas, ${entry.excluded} fora do perfil`).join(' · ');
-    finishRun(runId, 'completed', totals.found, totals.added, notes);
     const answered = report.filter(entry => !entry.error).map(entry => entry.name);
-    return {
+    const result = {
       ...totals,
       source: answered.join(', ') || 'nenhuma fonte',
-      sources: report.map(({ id, name, found, added, duplicates, excluded, error, skipped }) => ({ id, name, found, added, duplicates, excluded, error, skipped }))
+      sources: report.map(({ id, name, found, added, duplicates, excluded, error, skipped }) => ({ id, name, found, added, duplicates, excluded, error, skipped })),
+      diagnostics: diag.result(),
+      trigger
     };
+    finishRun(runId, 'completed', totals.found, totals.added, notes,
+      { sources: result.sources, diagnostics: result.diagnostics, trigger, duplicates: totals.duplicates, excluded: totals.excluded });
+    return result;
   } catch (error) {
     finishRun(runId, 'failed', totals.found, totals.added, `${label}: ${error.message}`);
     throw error;

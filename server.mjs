@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { searchJobs } from './job-search.mjs';
@@ -127,7 +127,8 @@ const assets = new Map([
   ['/liquid.css',['liquid.css','text/css; charset=utf-8']],
   ['/professional.css',['professional.css','text/css; charset=utf-8']],
   ['/kito.css',['kito.css','text/css; charset=utf-8']],
-  ['/app.js',['app.js','text/javascript; charset=utf-8']]
+  ['/app.js',['app.js','text/javascript; charset=utf-8']],
+  ['/onboarding.js',['onboarding.js','text/javascript; charset=utf-8']]
 ]);
 function json(res,code,body) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
@@ -298,6 +299,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/preferences/modules')return json(res,200,{ok:true,modules:setModules(data)});
       if(url.pathname==='/api/preferences/jobs')return json(res,200,{ok:true,job_preferences:setJobPreferences(data)});
       if(url.pathname==='/api/preferences/automation')return json(res,200,{ok:true,automation:setAutomation(data)});
+      if(url.pathname==='/api/onboarding')return json(res,200,{ok:true,...completeOnboarding(data)});
       if(url.pathname==='/api/preferences/overview-layout')return json(res,200,{ok:true,overview_layout:setOverviewLayout(data)});
       const spaceItems=url.pathname.match(/^\/api\/spaces\/(\d+)\/items\/(\d+)\/(toggle|delete)$/);
       if(spaceItems){

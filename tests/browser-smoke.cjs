@@ -68,6 +68,34 @@ async function main() {
     page.on('dialog', d => d.accept());
     await page.goto(base);
     await page.locator('.dashboard-intro').waitFor();
+    // Banco novo: a entrevista inicial abre sozinha e bloqueia o resto do app até terminar.
+    await page.locator('#onboarding [data-step="welcome"]').waitFor();
+    assert.equal(await page.locator('#app').getAttribute('inert'), '', 'App fica inerte durante a entrevista');
+    await page.locator('#onboarding .onb-next').click();
+    await page.locator('#onboarding input[name="name"]').fill('Teste Kito');
+    await page.keyboard.press('Enter');
+    await page.locator('#onboarding .onb-next').click();
+    assert.match(await page.locator('#onboarding .onb-error').textContent(), /pelo menos uma área/, 'Área é obrigatória');
+    await page.locator('#onboarding .onb-chip', { hasText: 'Motion design' }).click();
+    await page.locator('#onboarding .onb-next').click();
+    await page.locator('#onboarding [data-step="where"]').waitFor();
+    await page.locator('#onboarding .onb-next').click();
+    await page.locator('#onboarding [data-onb="skip-step"]').click(); // perfil
+    await page.locator('#onboarding .onb-routine', { hasText: 'Ração dos cachorros' }).locator('label').click();
+    await page.locator('#onboarding .onb-next').click();
+    await page.locator('#onboarding [data-step="automation"]').waitFor();
+    await page.locator('#onboarding .onb-next').click();
+    await page.locator('#onboarding h1', { hasText: 'Tudo pronto, Teste!' }).waitFor();
+    await page.locator('#onboarding [data-onb="finish"]').click();
+    await page.locator('#onboarding').waitFor({ state: 'detached' });
+    await page.locator('.dashboard-intro h1', { hasText: 'Teste' }).waitFor();
+    const hub = await page.evaluate(async () => (await fetch('/api/hub?day=2026-11-29')).json());
+    assert.equal(hub.profile.onboarded, true);
+    assert.equal(hub.job_preferences.keywords, 'motion');
+    assert.ok(hub.routines.some(r => r.title === 'Ração dos cachorros' && r.time === '08:00'));
+    await page.reload();
+    await page.locator('.dashboard-intro').waitFor();
+    assert.equal(await page.locator('#onboarding').count(), 0, 'Entrevista não reaparece após concluída');
     await page.locator('a[data-view="settings"]').first().click();
     const cssVar = name => page.locator('html').evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name);
     await page.locator('[data-action="set-theme"][data-theme="dark"]').click();

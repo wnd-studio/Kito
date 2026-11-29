@@ -251,3 +251,19 @@ test('busca simultânea é recusada sem consultar as fontes de novo', async () =
   release();
   await first;
 });
+
+test('diagnóstico conta motivos, guarda amostras da área do usuário e fica salvo na execução', async () => {
+  const usOnly = remotiveJob('diag-us', { title: 'Motion Designer', company_name: 'US Studio', candidate_required_location: 'USA Only' });
+  const offArea = remotiveJob('diag-off', { title: 'Accountant', company_name: 'Numbers' });
+  const removed = remotiveJob('diag-gone', { title: 'Motion Artist', company_name: 'Gone' });
+  const { fetchImpl } = router({ remotive: [usOnly, offArea, removed] });
+  const result = await searchJobs({ fetchImpl, at, preferences: only('remotive') });
+  const reasons = Object.fromEntries(result.diagnostics.reasons.map(entry => [entry.reason, entry.count]));
+  assert.equal(reasons['Cargo fora das suas áreas'], 1);
+  assert.equal(reasons['Remota, mas não aceita candidatos do Brasil'], 1);
+  assert.equal(reasons['Anúncio removido ou não confirmado'], 1);
+  assert.deepEqual(result.diagnostics.samples.map(sample => sample.company).sort(), ['Gone', 'US Studio'], 'cargo fora da área não vira amostra');
+  const stored = JSON.parse(core.recentRuns()[0].details);
+  assert.equal(stored.diagnostics.reasons.length, 3);
+  assert.equal(stored.trigger, 'manual');
+});

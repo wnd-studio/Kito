@@ -187,6 +187,71 @@ export function getAutomationState() {
 export function patchAutomationState(patch) {
   return writePreference('automation_state', { ...getAutomationState(), ...patch });
 }
+// Perfil e entrevista inicial (onboarding).
+export function getProfile() {
+  const stored=readPreference('profile', null);
+  if (stored && typeof stored==='object' && !Array.isArray(stored)) {
+    return { name: str(stored.name, 60), onboarded: Boolean(stored.onboarded_at) };
+  }
+  // Quem já usa o Kito (tem áreas, rotina, tarefas ou vagas) não é obrigado a passar pela entrevista.
+  const prefs=storedJobPreferences();
+  const hasData=Boolean(prefs?.keywords) ||
+    Boolean(db.prepare('SELECT 1 FROM hub_routines LIMIT 1').get()) ||
+    Boolean(db.prepare('SELECT 1 FROM hub_tasks LIMIT 1').get()) ||
+    Boolean(db.prepare('SELECT 1 FROM opportunities LIMIT 1').get());
+  return { name: '', onboarded: hasData };
+}
+
+const ONBOARDING_JOB_FIELDS=['keywords','localities','remote_only','exclude_senior','portfolio_url','profile_summary'];
+export function completeOnboarding(data) {
+  if (!data || typeof data!=='object' || Array.isArray(data)) throw Error('Respostas inválidas.');
+  const name=str(data.name, 60);
+  if (data.skip===true) {
+    writePreference('profile', { name, onboarded_at: ISO() });
+    return { profile: getProfile(), routines_added: 0 };
+  }
+  // Valida tudo antes de gravar: ou a entrevista inteira entra, ou nada muda.
+  const jobInput=data.job && typeof data.job==='object' && !Array.isArray(data.job) ? data.job : {};
+  const picked=Object.fromEntries(ONBOARDING_JOB_FIELDS.filter(key => jobInput[key]!==undefined).map(key => [key, jobInput[key]]));
+  const job=validateJobPreferences({ ...getJobPreferences(), ...picked });
+  const routines=Array.isArray(data.routines) ? data.routines : [];
+  if (routines.length>12) throw Error('Escolha até 12 atividades.');
+  const cleanRoutines=routines.map(item => {
+    const title=requireText(item?.title,'Atividade',200);
+    const time=str(item?.time,5);
+    if (time && !TIME.test(time)) throw Error(`Horário inválido em "${title}".`);
+    return { title, time };
+  });
+  const automationInput=data.automation && typeof data.automation==='object' ? data.automation : {};
+  const automation={ ...getAutomation() };
+  for (const key of ['daily_search','routine_reminders']) {
+    if (automationInput[key]===undefined) continue;
+    if (typeof automationInput[key]!=='boolean') throw Error(`Campo ${key} deve ser verdadeiro ou falso.`);
+    automation[key]=automationInput[key];
+  }
+  if (automationInput.search_time!==undefined) {
+    if (typeof automationInput.search_time!=='string' || !TIME.test(automationInput.search_time)) throw Error('Horário da busca inválido. Use HH:MM.');
+    automation.search_time=automationInput.search_time;
+  }
+  const existing=new Set(db.prepare('SELECT title FROM hub_routines').all().map(row => row.title.toLocaleLowerCase('pt-BR')));
+  let added=0;
+  db.exec('BEGIN');
+  try {
+    saveJobPreferences(job);
+    writePreference('automation', automation);
+    for (const routine of cleanRoutines) {
+      // Refazer a entrevista não duplica atividades que já existem.
+      if (existing.has(routine.title.toLocaleLowerCase('pt-BR'))) continue;
+      existing.add(routine.title.toLocaleLowerCase('pt-BR'));
+      db.prepare('INSERT INTO hub_routines(title,time,created_at) VALUES(?,?,?)').run(routine.title, routine.time, ISO());
+      added++;
+    }
+    writePreference('profile', { name, onboarded_at: ISO() });
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  return { profile: getProfile(), routines_added: added };
+}
+
 export function routinesForDay(day) {
   if(!validDate(day)) throw Error('Data inválida.');
   return db.prepare('SELECT r.id,r.title,r.time, CASE WHEN d.day IS NULL THEN 0 ELSE 1 END AS done FROM hub_routines r LEFT JOIN hub_routine_days d ON d.routine_id=r.id AND d.day=? ORDER BY r.time, r.id').all(day);
@@ -206,7 +271,7 @@ export function getHub(day) {
   const income=sums.find(x=>x.type==='income')?.amount||0, expense=sums.find(x=>x.type==='expense')?.amount||0;
   const modules=JSON.parse(db.prepare("SELECT value FROM hub_preferences WHERE key='modules'").get()?.value||'{"finance":true,"routine":true,"tasks":true,"pc":true,"shortcuts":true}');
   const automation={...getAutomation(),last_search:getAutomationState().last_search||null};
-  return {tasks,routines,transactions,shortcuts,spaces,modules,job_preferences:getJobPreferences(),automation,overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
+  return {tasks,routines,transactions,shortcuts,spaces,modules,job_preferences:getJobPreferences(),automation,profile:getProfile(),overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
 }
 
 export function addSpace(d){

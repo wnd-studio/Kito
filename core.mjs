@@ -71,6 +71,10 @@ if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.
   db.exec('ALTER TABLE opportunities ADD COLUMN recipient_confirmed INTEGER NOT NULL DEFAULT 0');
 }
 
+// Diagnóstico de cada busca (por que vagas ficaram de fora), em JSON.
+if (!db.prepare('PRAGMA table_info(runs)').all().some(column => column.name === 'details')) {
+  db.exec("ALTER TABLE runs ADD COLUMN details TEXT NOT NULL DEFAULT ''");
+}
 // Destaques da triagem (por que a vaga combina) guardados em JSON próprio.
 if (!db.prepare('PRAGMA table_info(opportunities)').all().some(column => column.name === 'match_highlights')) {
   db.exec("ALTER TABLE opportunities ADD COLUMN match_highlights TEXT NOT NULL DEFAULT ''");
@@ -419,9 +423,14 @@ export function acknowledgeMailReply(id) {
   if (!result.changes) throw Error('Conversa não vinculada a candidatura.');
 }
 export function startRun(notes='') {return Number(db.prepare('INSERT INTO runs (started_at,notes) VALUES (?,?)').run(now(),val(notes,2000)).lastInsertRowid);}
-export function finishRun(id,status,found=0,added=0,notes='') {
+export function finishRun(id,status,found=0,added=0,notes='',details=null) {
   if (!['completed','failed'].includes(status)) throw Error('Status de execução inválido.');
-  const result=db.prepare('UPDATE runs SET ended_at=?,status=?,found=?,added=?,notes=? WHERE id=? AND ended_at IS NULL').run(now(),status,Number(found)||0,Number(added)||0,val(notes,2000),id);
+  let serialized='';
+  if (details && typeof details==='object') {
+    serialized=JSON.stringify(details);
+    if (serialized.length>60000) serialized=JSON.stringify({ ...details, samples: [] });
+  }
+  const result=db.prepare('UPDATE runs SET ended_at=?,status=?,found=?,added=?,notes=?,details=? WHERE id=? AND ended_at IS NULL').run(now(),status,Number(found)||0,Number(added)||0,val(notes,2000),serialized,id);
   if (!result.changes) throw Error('Execução não encontrada ou já concluída.');
 }
 export function packet(id) {
