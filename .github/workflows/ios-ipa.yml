@@ -1,0 +1,64 @@
+name: Kito iPhone (.ipa)
+
+# Gera o app nativo de iPhone sem assinatura. Quem instala assina na hora com o próprio Apple ID
+# grátis (Sideloadly ou AltStore), por isso o arquivo não leva certificado nenhum.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios-ipa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Testar e sincronizar
+        working-directory: mobile
+        run: |
+          npm ci
+          npm test
+          npm run sync:ios
+      - name: Compilar para iPhone (sem assinatura)
+        run: |
+          xcodebuild -quiet \
+            -project mobile/ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/KitoDevice" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          test -d "$RUNNER_TEMP/KitoDevice/Build/Products/Release-iphoneos/App.app"
+      - name: Empacotar o .ipa
+        run: |
+          mkdir -p output/Payload
+          cp -R "$RUNNER_TEMP/KitoDevice/Build/Products/Release-iphoneos/App.app" output/Payload/Kito.app
+          (cd output && zip -qry Kito-iPhone.ipa Payload)
+          test -s output/Kito-iPhone.ipa
+          ls -la output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kito-iPhone-ipa
+          path: output/Kito-iPhone.ipa
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publicar na release ios-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ios-latest >/dev/null 2>&1 || gh release create ios-latest --prerelease --target "$GITHUB_SHA" \
+            --title "Kito para iPhone (.ipa)" \
+            --notes "Arquivo do app nativo para iPhone, sem assinatura. Instale com Sideloadly ou AltStore usando um Apple ID grátis (renovar a cada 7 dias)."
+          gh release upload ios-latest output/Kito-iPhone.ipa --clobber
