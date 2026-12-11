@@ -1,4 +1,5 @@
 import './style.css';
+import { loadSync, saveSync, syncState, patchSync, isLoggedIn, login, logout, exchange, normalizeServer } from './sync.js';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
@@ -29,7 +30,7 @@ const navigation = [
   ['more', 'Mais', 'grid']
 ];
 const pages = {home:'Hoje', tasks:'Tarefas', routine:'Rotina', finance:'Finanças', more:'Mais',
-  jobs:'Vagas', spaces:'Espaços', shortcuts:'Atalhos', settings:'Configurações'};
+  jobs:'Vagas', spaces:'Espaços', shortcuts:'Atalhos', settings:'Configurações', account:'Conta'};
 const kindNames = {tasks:'tarefa', routines:'atividade', transactions:'lançamento', bills:'conta', jobs:'vaga', spaces:'espaço', shortcuts:'atalho'};
 const kindGender = {tasks:'a', routines:'a', transactions:'o', bills:'a', jobs:'a', spaces:'o', shortcuts:'o'};
 
@@ -94,6 +95,7 @@ let data = initialData();
 let page = 'home';
 let financeMonth = month();
 let saving = Promise.resolve();
+let rev = 0, syncing = false, syncAgain = false, syncTimer = null;
 let draftEditor = null;
 
 function notify(message) {
@@ -102,7 +104,8 @@ function notify(message) {
   clearTimeout(notify.timeout);
   notify.timeout = setTimeout(() => toast.classList.remove('show'), 3000);
 }
-function persist() {
+function persist(local = true) {
+  if (local && isLoggedIn()) { rev += 1; patchSync({dirty: true}); saveSync(native).catch(() => {}); scheduleSync(); }
   const snapshot = JSON.stringify(data);
   saving = saving.catch(() => {}).then(async () => {
     if (native) await Preferences.set({key: storageKey, value: snapshot});
@@ -361,17 +364,106 @@ function renderShortcuts() {
 function renderSettings() {
   const appearances = [['auto','Automático'],['light','Claro'],['dark','Escuro']];
   const accents = [['kito','Kito'],['blue','Azul'],['purple','Roxo'],['orange','Laranja'],['graphite','Grafite']];
-  return largeTitle('Configurações') +
+  return largeTitle('Configurações') + accountRow() +
     group('Aparência', `<div class="setting-block"><div class="segmented" role="radiogroup" aria-label="Aparência">${appearances.map(([id,label]) => `<button type="button" role="radio" aria-checked="${data.settings.appearance === id}" data-appearance="${id}" class="${data.settings.appearance === id ? 'selected' : ''}">${label}</button>`).join('')}</div></div><div class="setting-block"><span class="setting-label">Cor de destaque</span><div class="swatches" role="radiogroup" aria-label="Cor de destaque">${accents.map(([id,label]) => `<button type="button" role="radio" aria-checked="${data.settings.accent === id}" data-accent="${id}" class="swatch-button accent-${id} ${data.settings.accent === id ? 'selected' : ''}"><span class="swatch-dot" aria-hidden="true">${icon('check', 14)}</span><small>${label}</small></button>`).join('')}</div></div>`,
       '', 'Automático acompanha o modo claro ou escuro do aparelho.') +
     group('Seus dados', `<button class="list-row nav-row" type="button" data-action="export">${tile('download', 'blue')}<span class="row-body"><strong>Exportar backup</strong><small>Salve uma cópia dos seus dados em JSON</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button><button class="list-row nav-row" type="button" data-action="import">${tile('upload', 'green')}<span class="row-body"><strong>Importar backup</strong><small>Restaure um arquivo do Kito Mobile</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button>`) +
-    `<p class="footnote">Kito Mobile 1.1 · Os dados ficam neste aparelho e são independentes da versão para Windows.</p>`;
+    `<p class="footnote">Kito Mobile 1.2 · Os dados ficam neste aparelho. Entre na conta para sincronizar com o Kito do Windows.</p>`;
 }
+
+// ───────────── Conta e sincronização ─────────────
+const when = iso => iso ? new Date(iso).toLocaleString('pt-BR', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : 'ainda não';
+function scheduleSync(delay = 1500) {
+  clearTimeout(syncTimer);
+  if (isLoggedIn()) syncTimer = setTimeout(() => runSync(), delay);
+}
+async function runSync({manual = false} = {}) {
+  if (!isLoggedIn()) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  const sentRev = rev;
+  const state = syncState();
+  const dirty = state.dirty;
+  try {
+    const result = await exchange({base: state.base, dirty, data: dirty ? data : undefined});
+    if (result.unchanged || (!result.data && !dirty)) {
+      patchSync({base: result.hash ?? state.base, dirty: rev !== sentRev, last: new Date().toISOString(), error: ''});
+    } else if (rev === sentRev) {
+      data = normalizeData(result.data);
+      await persist(false);
+      patchSync({base: result.hash, dirty: false, last: new Date().toISOString(), error: ''});
+      render();
+    } else {
+      // Você editou durante a troca: mantém o que está na tela e une na próxima, sem apagar nada.
+      patchSync({base: null, dirty: true, last: new Date().toISOString(), error: ''});
+      syncAgain = true;
+    }
+    if (manual) notify('Dados sincronizados.');
+  } catch (error) {
+    if (error.status === 401) {
+      patchSync({token: '', error: 'Sessão expirada. Entre novamente.'});
+      notify('Sessão expirada. Entre novamente.');
+    } else {
+      patchSync({error: error.message || 'Não foi possível sincronizar.'});
+      if (manual) notify(syncState().error);
+    }
+  } finally {
+    syncing = false;
+    await saveSync(native).catch(() => {});
+    if (page === 'account' || page === 'settings') render();
+    if (syncAgain) { syncAgain = false; scheduleSync(300); }
+  }
+}
+function renderAccount() {
+  const state = syncState();
+  const back = `<button class="pill-button" type="button" data-nav="settings">${icon('chevronLeft', 16)}<span>Ajustes</span></button>`;
+  if (isLoggedIn()) {
+    return largeTitle('Conta', 'Mesmos dados do Kito no computador.', back) +
+      group('Conectado', `<div class="list-row">${tile('check', 'green')}<span class="row-body"><strong>${esc(state.email)}</strong><small>${esc(state.server.replace(/^https?:\/\//, ''))}</small></span></div>
+        <div class="list-row">${tile('repeat', 'blue')}<span class="row-body"><strong>Última sincronização</strong><small>${esc(when(state.last))}${state.dirty ? ' · alterações pendentes' : ''}</small></span></div>${state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p>` : ''}`,
+        '', 'A sincronização é automática ao abrir o app e depois de cada alteração. O computador precisa estar com o Kito aberto, no mesmo Wi-Fi.') +
+      group('', `<button class="list-row nav-row" type="button" data-action="sync-now">${tile('repeat', 'blue')}<span class="row-body"><strong>Sincronizar agora</strong></span></button>
+        <button class="list-row nav-row" type="button" data-action="sign-out">${tile('trash', 'red')}<span class="row-body"><strong>Sair da conta</strong><small>Os dados continuam neste aparelho</small></span></button>`);
+  }
+  return largeTitle('Entrar', 'Veja no celular o mesmo que está no computador.', back) +
+    `<form class="group" data-login novalidate><div class="inset">
+      ${field('server', 'Endereço do computador', 'text', state.server.replace(/^https?:\/\//, ''), 'placeholder="192.168.0.10:4518" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url" required')}
+      ${field('email', 'E-mail', 'email', state.email, 'autocapitalize="none" autocomplete="username" required')}
+      ${field('password', 'Senha', 'password', '', 'autocomplete="current-password" required')}</div>
+      ${state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p>` : ''}
+      <p class="group-foot">No Kito do computador, abra Configurações → Conta e celular, crie a conta e copie o endereço mostrado lá. Celular e computador precisam estar no mesmo Wi-Fi.</p>
+      <button class="primary-button" type="submit">Entrar e sincronizar</button></form>`;
+}
+function accountRow() {
+  const state = syncState();
+  return group('Conta', `<button class="list-row nav-row" type="button" data-nav="account">${tile('link', isLoggedIn() ? 'green' : 'blue')}<span class="row-body"><strong>${isLoggedIn() ? esc(state.email) : 'Entrar na conta do Kito'}</strong><small>${isLoggedIn() ? `Sincronizado: ${esc(when(state.last))}` : 'Sincronize com o Kito do computador'}</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button>`);
+}
+document.addEventListener('submit', async event => {
+  const loginForm = event.target.closest('form[data-login]');
+  if (!loginForm) return;
+  event.preventDefault();
+  const values = new FormData(loginForm);
+  const submit = loginForm.querySelector('[type=submit]');
+  submit.disabled = true;
+  try {
+    const server = normalizeServer(values.get('server'));
+    await login({server, email: String(values.get('email') || ''), password: String(values.get('password') || ''), device: native ? 'Celular' : 'Navegador'});
+    // Se já há dados neste aparelho, sobem e se unem aos do computador; senão só baixa.
+    const hasLocal = ['tasks','routines','transactions','bills','jobs','spaces','shortcuts'].some(key => data[key].length);
+    patchSync({dirty: hasLocal, error: ''});
+    await saveSync(native);
+    render();
+    await runSync({manual: true});
+  } catch (error) {
+    patchSync({error: error.message || 'Não foi possível entrar.'});
+    render();
+  }
+});
 
 function render() {
   applyAppearance();
   const view = {home:renderHome, tasks:renderTasks, routine:renderRoutine, finance:renderFinance,
-    more:renderMore, jobs:renderJobs, spaces:renderSpaces, shortcuts:renderShortcuts, settings:renderSettings};
+    more:renderMore, jobs:renderJobs, spaces:renderSpaces, shortcuts:renderShortcuts, settings:renderSettings, account:renderAccount};
   main.innerHTML = (view[page] || renderHome)();
   const activeTab = navigation.some(([key]) => key === page) ? page : 'more';
   tabs.innerHTML = navigation.map(([key,label,glyph]) => `<button class="tab ${activeTab === key ? 'active' : ''}" type="button" data-nav="${key}" ${activeTab === key ? 'aria-current="page"' : ''}>${icon(glyph, 24)}<span>${label}</span></button>`).join('');
@@ -599,6 +691,11 @@ document.addEventListener('click', async event => {
     if (ACCENTS.includes(selected)) await mutate(() => { data.settings.accent = selected; });
     return;
   }
+  if (target.dataset.action === 'sync-now') { await runSync({manual: true}); return; }
+  if (target.dataset.action === 'sign-out') {
+    if (!await confirmAction('Os dados continuam neste aparelho, mas deixam de sincronizar.', 'Sair')) return;
+    await logout(); await saveSync(native); render(); notify('Você saiu da conta.'); return;
+  }
   if (target.dataset.action === 'export') { await exportData(); return; }
   if (target.dataset.action === 'import') { await importData(); return; }
   if (target.dataset.toggle) {
@@ -666,7 +763,11 @@ async function start() {
     console.error('Kito storage load failed', error);
     return;
   }
+  await loadSync(native);
   render();
+  runSync();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) runSync(); });
+  setInterval(() => { if (!document.hidden) runSync(); }, 90000);
   if (native && Capacitor.getPlatform() === 'android') {
     App.addListener('backButton', () => {
       if (editor.open) closeEditor();

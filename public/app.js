@@ -344,6 +344,7 @@ async function load({silent=false,forceRender=false}={}) {
     next:`/api/finance/overview?month=${shiftMonth(currentMonth,1)}`,
     ...(selectedMonth!==currentMonth?{financeSelected:`/api/finance/overview?month=${selectedMonth}`}:{})};
   requests.assistant='/api/finance/assistant';
+  if(!silent)requests.sync='/api/sync';
   const keys=Object.keys(requests);
   const settled=await Promise.allSettled(keys.map(key=>api(requests[key])));
   if(requestId!==loadRequestId)return false;
@@ -358,6 +359,7 @@ async function load({silent=false,forceRender=false}={}) {
   if(bankResult.status==='fulfilled')state.banking=bankResult.value;
   state.bankLoadError=bankResult.status==='rejected';
   if(result.assistant.status==='fulfilled')state.assistant.configured=result.assistant.value.configured;
+  if(result.sync?.status==='fulfilled')state.sync=result.sync.value;
   if(previousResult.status==='fulfilled')state.financePrevious=previousResult.value;
   if(nextResult.status==='fulfilled')state.financeNext=nextResult.value;
   if(financeResult.status==='fulfilled'){state.financeCurrent=financeResult.value;state.financeError='';}
@@ -1750,6 +1752,16 @@ const formatBytes = v=>`${(Number(v||0)/1024**3).toLocaleString('pt-BR',{maximum
 const uptime = s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${h}h ${m}min`;};
 function pcView(){const p=state.pc;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
 function shortcutsView(){const links=state.hub.shortcuts;return `${pageHeading('Atalhos','Seus links mais usados, reunidos num só lugar.',button('Adicionar atalho','add-shortcut'))}<div class="shortcut-grid">${links.length?links.map(s=>`<article class="shortcut-card"><div class="shortcut-symbol">${icon('link',24)}</div><div><h2>${text(s.label)}</h2><p>${text(new URL(s.url).hostname)}</p></div><div class="shortcut-actions"><a href="${escapeHTML(s.url)}" class="button outline" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',15)}</a><button class="quiet-icon" data-action="delete-shortcut" data-id="${s.id}" aria-label="Excluir atalho ${escapeHTML(s.label)}">${icon('trash',17)}</button></div></article>`).join(''):`<div class="panel">${empty('Nenhum atalho ainda','Adicione os sites e ferramentas que usa com frequência.','add-shortcut','Criar atalho')}</div>`}</div>`;}
+function syncPanel(){
+  const sync=state.sync||{};
+  if(!sync.account)return `<p class="panel-description">Crie uma conta para ver no celular as mesmas tarefas, rotina, finanças, espaços e atalhos do Kito. O celular entra com este e-mail e senha e troca os dados com este computador pela sua rede Wi-Fi.</p>
+    <div class="settings-list"><div class="settings-row"><span><strong>Criar conta do Kito</strong><small>E-mail e senha ficam só neste computador.</small></span><button type="button" class="button primary" data-action="add-sync-account">Criar conta</button></div></div>`;
+  const addresses=(sync.addresses||[]).map(ip=>`${ip}:${sync.port}`);
+  const n=sync.account.devices;
+  return `<p class="panel-description">Conta ativa: <strong>${escapeHTML(sync.account.email)}</strong>. ${n} celular${n===1?'':'es'} conectado${n===1?'':'s'}.</p>
+    <div class="settings-list"><div class="settings-row"><span><strong>Endereço para o celular</strong><small>${sync.listening?(addresses.length?`No app do celular, informe: <b>${escapeHTML(addresses.join(' ou '))}</b>. O celular e o computador precisam estar no mesmo Wi-Fi e o Kito aberto.`:'Conecte este computador a uma rede.'):'A sincronização não conseguiu abrir. Reinicie o Kito e permita o acesso na rede privada do Windows.'}</small></span></div>
+    <div class="settings-row"><span><strong>Trocar senha ou remover conta</strong><small>Trocar a senha desconecta todos os celulares.</small></span><span><button type="button" class="button outline" data-action="add-sync-account">Trocar senha</button> <button type="button" class="button subtle" data-action="remove-sync-account">Remover conta</button></span></div></div>`;
+}
 function settingsView(){
   const modules=state.hub.modules;
   const startup=state.startup;
@@ -1761,6 +1773,9 @@ function settingsView(){
     <p class="panel-description">A escolha fica salva neste computador.</p>
     <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong><small>${theme.detail}</small></button>`).join('')}</div>
     <div class="accent-row"><span><strong>Cor de destaque</strong><small>Usada em botões, seleção e progresso.</small></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>
+  </section>
+  <section class="panel settings-panel sync-panel">${cardHeading('Conta e celular')}
+    ${syncPanel()}
   </section>
   <section class="panel settings-panel automation-panel">${cardHeading('Automação em segundo plano')}
     <p class="panel-description">Funciona com o Kito aberto ou na bandeja. Se o computador estiver desligado no horário, a busca acontece assim que o Kito abrir.</p>
@@ -1937,6 +1952,10 @@ function addDialog(kind, data=null){
     content=`<p class="bank-dialog-help">1. Crie sua conta grátis e uma chave em <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a>.<br>2. Cole a chave aqui. Ela fica protegida no Windows.</p>
       <p class="bank-dialog-help">Ao perguntar, vão para o Groq a sua pergunta e os totais do mês: entradas, saídas, saldo, contas e categorias. Nomes de pessoas, lojas, bancos e dados de conta não são enviados. Não escreva dados pessoais na pergunta. É preciso ter 18 anos ou mais, e as respostas não são recomendação profissional.</p>
       ${window.wndAssistant?`${field('Chave do Groq','key','gsk_...','password',true,'maxlength="200" autocomplete="new-password" spellcheck="false"')}${state.assistant.configured?'<button type="button" class="button subtle" data-action="clear-ai-key">Excluir chave salva</button>':''}`:'<p class="bank-dialog-help">Na versão web, defina GROQ_API_KEY no ambiente do servidor e reinicie-o.</p>'}`;
+  }
+  if(kind==='sync-account'){
+    title='Conta do Kito';
+    content=`<p class="bank-dialog-help">Use este e-mail e esta senha para entrar no app do celular. A senha precisa ter pelo menos 8 caracteres e fica guardada só neste computador.</p>${field('E-mail','email',state.sync?.account?.email||'voce@email.com','email',true,'maxlength="254" autocomplete="off"')}${field('Senha','password','Mínimo de 8 caracteres','password',true,'minlength="8" maxlength="200" autocomplete="new-password"')}`;
   }
   if(kind==='bank-item'){
     title='Adicionar conexão bancária';
@@ -2324,6 +2343,10 @@ document.addEventListener('click',async event=>{
     await api(`/api/health/meals/${target.dataset.id}/delete`,{});await load();toast('Refeição removida.');
   });
   if(action==='assistant-ask')return askKito(target.dataset.value);
+  if(action==='remove-sync-account')return withBusy(target,async()=>{
+    if(!await confirmKito('Remover a conta? Os celulares conectados deixam de sincronizar. Os dados do computador não são apagados.'))return;
+    state.sync=await api('/api/sync/remove',{});await load({forceRender:true});toast('Conta removida.');
+  });
   if(action==='clear-ai-key')return withBusy(target,async()=>{
     if(!window.wndAssistant||!await confirmKito('Excluir a chave do Groq guardada neste computador?'))return;
     await window.wndAssistant.clearKey();
@@ -2614,6 +2637,9 @@ document.addEventListener('submit',async e=>{
       try{await window.wndAssistant.saveKey(values.key.trim());}
       catch(error){throw Error(error.message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/,''));}
       closeDialog();await load();toast('IA conectada.');
+    }else if(kind==='sync-account'){
+      state.sync=await api('/api/sync/account',{email:values.email,password:values.password});
+      closeDialog();await load({forceRender:true});toast('Conta criada. Entre com ela no app do celular.');
     }else if(kind==='bank-item'){
       await api('/api/banking/items',{itemId:values.itemId.trim()});
       closeDialog();toast('Conexão cadastrada. Agora sincronize os bancos.');

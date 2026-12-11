@@ -10,6 +10,9 @@
     "SystemBars": {
       "style": "DARK",
       "initialViewportFitValueHint": "cover"
+    },
+    "CapacitorHttp": {
+      "enabled": true
     }
   }
 }

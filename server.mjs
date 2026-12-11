@@ -11,6 +11,7 @@ import { askAssistant, assistantStatus, AssistantError } from './finance-assista
 import { searchJobs } from './job-search.mjs';
 import { followUpDraft, coverLetter, looksEnglish } from './application-prep.mjs';
 import { resolveJobPreferences } from './job-preferences.mjs';
+import { syncAccount, createSyncAccount, removeSyncAccount, startSyncServer, stopSyncServer, syncListening, syncPort, lanAddresses, SyncError, closeSync } from './sync.mjs';
 
 let PORT = Number(process.env.VAGAS_PORT ?? 4517);
 const HOST = '127.0.0.1';
@@ -153,7 +154,7 @@ function unauthorizedPage(res) {
 // Erros de validação do próprio Kito são mensagens para o usuário. Falhas inesperadas
 // (SQLite, rede, bugs) recebem resposta genérica e o detalhe fica só no console.
 function errorResponse(error) {
-  if (error instanceof PluggyError || error instanceof AssistantError) return [error.status, error.message];
+  if (error instanceof PluggyError || error instanceof AssistantError || error instanceof SyncError) return [error.status, error.message];
   if (error instanceof RequestError) return [400, error.message];
   if (error?.code === 'ERR_INVALID_URL') return [400, 'Link inválido.'];
   if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return [504, 'O serviço externo demorou para responder. Tente novamente.'];
@@ -249,6 +250,7 @@ const server=http.createServer(async(req,res)=>{
     if (req.method==='GET' && url.pathname==='/api/pc') return json(res,200,getPc());
     if (req.method==='GET' && url.pathname==='/api/banking') return json(res,200,bankSnapshot(url.searchParams.get('month')||undefined));
     if (req.method==='GET' && url.pathname==='/api/finance/overview') return json(res,200,financeSnapshot(url.searchParams.get('month')||undefined));
+    if (req.method==='GET' && url.pathname==='/api/sync') return json(res,200,{account:syncAccount(),listening:syncListening(),port:syncPort(),addresses:lanAddresses()});
     if (req.method==='GET' && url.pathname==='/api/finance/assistant') return json(res,200,assistantStatus());
     if (req.method==='GET' && url.pathname==='/api/finance/budgets') return json(res,200,{budgets:getFinanceBudgets()});
     if (req.method==='GET' && url.pathname==='/api/mail/status') return json(res,200,mailStatus());
@@ -265,6 +267,12 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST') {
       if(req.headers.origin!==BASE || req.headers['x-csrf-token']!==csrf || !String(req.headers['content-type']||'').startsWith('application/json')) return json(res,403,{error:'Origem ou token inválido.'});
       const data=await body(req);
+      if(url.pathname==='/api/sync/account'){
+        const account=createSyncAccount(data);
+        await startSyncServer();
+        return json(res,200,{account,listening:syncListening(),port:syncPort(),addresses:lanAddresses()});
+      }
+      if(url.pathname==='/api/sync/remove'){removeSyncAccount();stopSyncServer();return json(res,200,{account:null,listening:false});}
       if(url.pathname==='/api/opportunities')return json(res,200,ingest({...data,channel:'manual',source:'Adicionada manualmente'}));
       if(url.pathname==='/api/opportunities/search')return json(res,200,await searchJobs());
       if(url.pathname==='/api/mail/configure')return json(res,200,{status:requireGmail().configure(data.clientId,data.clientSecret)});
@@ -426,4 +434,5 @@ export const serverReady = new Promise((resolve, reject) => {
     resolve(BASE);
   });
 });
+server.on('close',closeSync);
 export { server };

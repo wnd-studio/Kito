@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android:
@@ -58,6 +58,13 @@ jobs:
           path: output/Kito-Android-v1.0.0-preview.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Publicar APK na release android-latest
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --prerelease --title "Kito Android (último build)" --notes "APK de teste gerado automaticamente a cada mudança no app móvel. Instale no Android permitindo apps de fontes desconhecidas."
+          gh release upload android-latest output/Kito-Android-v1.0.0-preview.apk --clobber
 
   android-emulator:
     needs: android

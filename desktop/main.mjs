@@ -421,6 +421,8 @@ async function createDesktopWindow() {
   localServer = backend.server;
   const localUrl = await backend.serverReady;
   const localOrigin = new URL(localUrl).origin;
+  // Sincronização com o celular: só abre a porta na rede local se já existir uma conta.
+  import('../sync.mjs').then(sync => sync.startSyncServer()).catch(error => console.error('Kito: sincronização', error));
   // O segredo de sessão vai só nas requisições da janela para o servidor local.
   // Não usamos cookie: cookies não distinguem portas e vazariam para outros serviços em 127.0.0.1.
   const sessionToken = backend.sessionToken;

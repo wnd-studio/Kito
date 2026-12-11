@@ -530,3 +530,10 @@ dialog::backdrop { background: var(--scrim); }
 @media (prefers-reduced-transparency: reduce) {
   .app-header.scrolled, .tabbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* Conta e sincronização */
+.primary-button { display: block; width: calc(100% - 32px); min-height: 50px; margin: 20px 16px 0; border: 0; border-radius: 14px; background: var(--accent); color: var(--accent-ink); font: inherit; font-size: 17px; font-weight: 600; }
+.primary-button:active { transform: scale(.98); filter: brightness(.95); }
+.primary-button:disabled { opacity: .55; }
+.form-error { margin: 8px 16px 0; color: var(--red-text); font-size: 14px; }
+form.group .field input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: right; outline: none; }
