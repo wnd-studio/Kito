@@ -54,6 +54,8 @@ async function checkHeader(page, width) {
     application = await electron.launch({ executablePath, args, cwd: root, env: testEnvironment });
     const page = await application.firstWindow();
     await page.locator('.dashboard-intro').waitFor({ timeout: 30000 });
+    // Num perfil novo a entrevista inicial cobre a janela.
+    await page.getByRole('button', { name: 'Pular por agora' }).click();
     await checkHeader(page, 1440);
 
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700));

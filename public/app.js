@@ -9,7 +9,7 @@ const state = { view: 'overview', hub: null, banking: null, jobs: [], counts: {}
   mailSearch: '', mailFilter: 'all', mailDraft: '', mailError: '', mailLoading: false,
   mailConnecting: false, mailCancelling: false, mailNotice: '', mailSelectedId: '', mailThreadLoading: false,
   startup: null, startupError: '', updates: null, updateError: '', updateChecking: false,
-  financeCurrent: null, financeOverview: null, financeMonth: null, financeRange: 'month', financeCategory: '',
+  financeCurrent: null, financePrevious: null, financeNext: null, financeOverview: null, financeMonth: null, financeRange: 'month', financeCategory: '',
   financeLoading: false, financeError: '', resumeFolder: '', lastSearch: null };
 
 async function checkKitoUpdates({manual=false}={}) {
@@ -120,8 +120,8 @@ if (window.wndWindow) {
   window.wndWindow.isMaximized().then(updateMaximize).catch(() => {});
 }
 
-const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
-const moduleLabels = {tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
+const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',health:'Saúde',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
+const moduleLabels = {health:'Saúde',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
 // Fontes de vagas aceitas pelo backend (job-preferences.mjs → JOB_SOURCE_IDS).
 const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional'],['himalayas','Himalayas','Remoto, busca pelas suas palavras-chave'],['weworkremotely','We Work Remotely','Remoto, design, marketing e tecnologia'],['workingnomads','Working Nomads','Remoto, áreas variadas']];
 const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
@@ -159,10 +159,6 @@ function applyAccent(accent) {
 darkQuery.addEventListener?.('change', syncThemeColor);
 applyTheme(activeTheme);
 applyAccent(activeAccent);
-const overviewCardLabels = {jobs:'Caixa de entrada',tasks:'Em andamento',routine:'Sua rotina',finance:'Finanças',pc:'Este computador'};
-const overviewCardSelectors = {jobs:'.review-panel',tasks:'.tasks-panel',routine:'.routine-panel',finance:'.finance-panel',pc:'.pc-panel'};
-const defaultOverviewLayout = {main:['jobs','tasks'],aside:['routine','finance','pc']};
-const currentOverviewLayout = () => state.hub?.overview_layout || defaultOverviewLayout;
 const statuses = {pending_review:'Aguardando revisão',approved:'Aprovada',submitting:'Em processamento',rejected:'Rejeitada',submitted:'Enviada',needs_action:'Ação necessária',failed:'Falha no envio'};
 const escapeHTML = val => String(val??'').replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const text = val => escapeHTML(val||'—');
@@ -344,20 +340,24 @@ async function load({silent=false,forceRender=false}={}) {
   const selectedMonth=state.financeMonth||currentMonth;
   const requests={hub:`/api/hub?day=${day}`,jobs:'/api/opportunities',...(silent?{}:{pc:'/api/pc'}),activity:'/api/activity',
     bank:`/api/banking?month=${currentMonth}`,finance:`/api/finance/overview?month=${currentMonth}`,
+    previous:`/api/finance/overview?month=${shiftMonth(currentMonth,-1)}`,
+    next:`/api/finance/overview?month=${shiftMonth(currentMonth,1)}`,
     ...(selectedMonth!==currentMonth?{financeSelected:`/api/finance/overview?month=${selectedMonth}`}:{})};
   const keys=Object.keys(requests);
   const settled=await Promise.allSettled(keys.map(key=>api(requests[key])));
   if(requestId!==loadRequestId)return false;
   const results=settled;
   const result=Object.fromEntries(keys.map((key,i)=>[key,settled[i]]));
-  const {hub:hubResult,jobs:jobsResult,pc:pcResult,activity:activityResult,bank:bankResult,finance:financeResult,financeSelected}=result;
-  const before=silent?JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview]):null;
+  const {hub:hubResult,jobs:jobsResult,pc:pcResult,activity:activityResult,bank:bankResult,finance:financeResult,financeSelected,previous:previousResult,next:nextResult}=result;
+  const before=silent?JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview,state.financePrevious,state.financeNext]):null;
   if(hubResult.status==='fulfilled')state.hub=hubResult.value;
   if(jobsResult.status==='fulfilled'){state.jobs=jobsResult.value.items;state.funnel=jobsResult.value.funnel||null;state.counts=Object.fromEntries(jobsResult.value.stats.map(s=>[s.status,s.count]));state.resumeFolder=jobsResult.value.resume_folder||'';}
   if(pcResult?.status==='fulfilled')state.pc=pcResult.value;
   if(activityResult.status==='fulfilled')state.activity=activityResult.value;
   if(bankResult.status==='fulfilled')state.banking=bankResult.value;
   state.bankLoadError=bankResult.status==='rejected';
+  if(previousResult.status==='fulfilled')state.financePrevious=previousResult.value;
+  if(nextResult.status==='fulfilled')state.financeNext=nextResult.value;
   if(financeResult.status==='fulfilled'){state.financeCurrent=financeResult.value;state.financeError='';}
   else state.financeError=financeResult.reason?.message||'Não foi possível calcular o resumo financeiro.';
   if(financeSelected?.status==='fulfilled')state.financeOverview=financeSelected.value;
@@ -381,7 +381,7 @@ async function load({silent=false,forceRender=false}={}) {
   lastLoadedAt=Date.now();
   const bankStatus=state.bankLoadError?' · Bancos indisponíveis':state.bankSyncError&&connectedBanks()?' · Falha na sincronização bancária':' · Dados locais';
   $('#footer-sync').textContent=`${errors.length?'Leitura parcial':'Dados locais consultados'} às ${new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}${bankStatus}`;
-  if(!silent || forceRender || before!==JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview])){
+  if(!silent || forceRender || before!==JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview,state.financePrevious,state.financeNext])){
     if(silent && editingInProgress()){
       pendingRefreshRender=true;
       return errors.length===0;
@@ -431,7 +431,7 @@ const commandSearch=$('#command-search');
 const commandInput=$('#command-input');
 const commandResults=$('#command-results');
 let focusBeforeCommand=null;
-const commandIcons={overview:'overview',vagas:'briefcase',correio:'inbox',tasks:'check',routine:'calendar',finance:'wallet',pc:'monitor',shortcuts:'link',spaces:'overview',settings:'settings'};
+const commandIcons={overview:'overview',health:'heart',vagas:'briefcase',correio:'inbox',tasks:'check',routine:'calendar',finance:'wallet',pc:'monitor',shortcuts:'link',spaces:'overview',settings:'settings'};
 function commandItems(){
   const actions=[
     {action:'task',label:'Nova tarefa',kind:'Ação rápida',icon:'check',module:'tasks'},
@@ -516,23 +516,53 @@ document.addEventListener('keydown',event=>{
 let lastRenderedView=null;
 let viewEnterTimer=0;
 function spaceForView(){return state.hub?.spaces?.find(s=>`space-${s.id}`===state.view);}
-function renderSpaceNav(){
-  $('#space-nav').innerHTML=(state.hub.spaces.length?'<p class="nav-label nav-label-custom">Seus espaços</p>':'')+state.hub.spaces.map(s=>`<a href="#space-${s.id}" data-view="space-${s.id}" class="nav-link custom-nav" title="${escapeHTML(s.title)}" aria-label="${escapeHTML(s.title)}" data-tip="${escapeHTML(s.title)}"><span class="custom-nav-mark"></span><span>${text(s.title)}</span></a>`).join('');
+// Menu em dois níveis: o trilho lateral mostra as áreas e as abas do topo mostram as páginas de cada uma.
+// As rotas (#vagas, #tasks…) continuam as mesmas, então atalhos, busca e avisos não mudam.
+const navGroups = {hoje:['overview'],saude:['health'],trabalho:['vagas','correio'],organizar:['tasks','routine','spaces'],dinheiro:['finance'],mais:['pc','shortcuts','settings']};
+const navGroupOf = view => view.startsWith('space-')?'organizar':Object.keys(navGroups).find(key=>navGroups[key].includes(view))||'hoje';
+function renderNav(label){
+  const current=navGroupOf(state.view);
+  const enabled=view=>state.hub?.modules?.[view]!==false;
+  for(const link of $$('.nav-link[data-group]')){
+    const views=navGroups[link.dataset.group].filter(enabled);
+    link.hidden=!views.length;
+    if(views.length){link.dataset.view=views[0];link.setAttribute('href',`#${views[0]}`);}
+    const active=link.dataset.group===current;
+    link.classList.toggle('active',active);
+    if(active)link.setAttribute('aria-current',views.length>1?'true':'page');else link.removeAttribute('aria-current');
+  }
+  const counts={vagas:state.counts.pending_review||0,correio:Number(state.mailStatus?.unread||0)};
+  const pages=navGroups[current].filter(enabled).map(view=>({view,label:labels[view],count:counts[view]||0}));
+  if(current==='organizar')pages.push(...(state.hub?.spaces||[]).map(s=>({view:`space-${s.id}`,label:s.title,count:0})));
+  const nav=$('#section-nav');
+  const tabs=pages.length>1;
+  const focused=nav.contains(document.activeElement)?document.activeElement.dataset.view:null;
+  const markup=tabs?pages.map(p=>`<a href="#${p.view}" data-view="${p.view}" class="section-tab${p.view===state.view?' active':''}" ${p.view===state.view?'aria-current="page"':''} title="${escapeHTML(p.label)}">${escapeHTML(p.label)}${p.count?`<span class="section-count">${p.count}</span>`:''}</a>`).join(''):'';
+  if(nav.innerHTML!==markup){
+    nav.innerHTML=markup;
+    if(focused)nav.querySelector(`[data-view="${focused}"]`)?.focus({preventScroll:true});
+    nav.querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  nav.hidden=!tabs;
+  $('#breadcrumb').textContent=label;
+  $('#breadcrumb').classList.toggle('visually-hidden',tabs);
 }
 function render(){
   if(!state.hub)return;
-  renderSpaceNav();
   $$('[data-module]').forEach(el=>el.hidden=state.hub.modules[el.dataset.module]===false);
   const hour=new Date().getHours();
   $('#topbar-date').textContent=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
-  const views={overview:overviewView,vagas:jobsView,correio:mailView,tasks:tasksView,routine:routineView,finance:financeView,pc:pcView,shortcuts:shortcutsView,spaces:spacesView,settings:settingsView};
+  const views={overview:overviewView,health:healthView,vagas:jobsView,correio:mailView,tasks:tasksView,routine:routineView,finance:financeView,pc:pcView,shortcuts:shortcutsView,spaces:spacesView,settings:settingsView};
   const chosen=spaceForView();
   if(!views[state.view]&&!chosen)state.view='overview';
   const label=chosen?.title||labels[state.view];
   $('#breadcrumb').textContent=label;
   document.title=`${label} · Kito`;
-  $$('.nav-link').forEach(el=>{const active=el.dataset.view===state.view;el.classList.toggle('active',active);if(active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
+  renderNav(label);
+  const entering=lastRenderedView!==state.view;
+  main.dataset.view=chosen?'space':state.view;
   main.innerHTML=chosen?spaceView(chosen):views[state.view]();
+  if(state.view==='health'){const m=healthMeasures();window.kitoMascot?.mount($('.mascot-holder',main),m.height,m.weight);}
   // Larguras proporcionais via propriedade CSS (a CSP não permite style="" no HTML gerado).
   main.querySelectorAll('[data-flow]').forEach(el=>el.style.setProperty('--flow',`${Math.max(0,Math.min(100,Number(el.dataset.flow)||0))}%`));
   // Entrada curta só quando a página muda; atualizações silenciosas não animam.
@@ -545,50 +575,7 @@ function render(){
     main.insertAdjacentHTML('afterbegin',`<aside class="update-banner" role="status"><div><strong>Nova versão do Kito disponível · ${escapeHTML(state.updates.latestVersion)}</strong><span>Você está usando a versão ${escapeHTML(state.updates.currentVersion)}. Baixe a mais recente para continuar atualizado.</span></div><button type="button" class="button primary" data-action="download-update">${icon('download',17)} Baixar atualização</button></aside>`);
   }
   main.dataset.view=state.view;
-  if(state.view==='overview'){
-    const grid=main.querySelector('.dashboard-grid');
-    const cards=Object.fromEntries(Object.entries(overviewCardSelectors).map(([key,selector])=>[key,grid.querySelector(selector)]));
-    const layout=currentOverviewLayout();
-    for(const [column,keys] of [['main',layout.main],['aside',layout.aside]]){
-      const container=grid.querySelector(`.dashboard-${column}`);
-      for(const key of keys)container.append(cards[key]);
-    }
-    // Os utilitários acompanham as colunas sem entrar na ordem dos cinco cards editáveis.
-    const spaces=main.querySelector('.overview-spaces');
-    const spacesSlot=document.createElement('div');
-    spacesSlot.className='overview-utilities';
-    spacesSlot.append(spaces);
-    grid.querySelector('.dashboard-main').append(spacesSlot);
-    const shortcuts=main.querySelector('.overview-shortcuts');
-    if(shortcuts){
-      const shortcutsSlot=document.createElement('div');
-      shortcutsSlot.className='overview-utilities';
-      shortcutsSlot.append(shortcuts);
-      shortcutsSlot.hidden=state.hub.modules.shortcuts===false;
-      grid.querySelector('.dashboard-aside').append(shortcutsSlot);
-    }
-    grid.querySelector('.dashboard-main').hidden=false;
-    grid.querySelector('.dashboard-aside').hidden=layout.aside.length===0&&(!shortcuts||state.hub.modules.shortcuts===false);
-    grid.classList.toggle('single-column',layout.main.length===0||layout.aside.length===0);
-    main.querySelector('.greeting')?.setAttribute('data-hour',hour);
-    const modules=state.hub.modules;
-    const stats=main.querySelectorAll('.stat-cell');
-    ['tasks','routine','finance','pc'].forEach((key,i)=>{stats[i].hidden=modules[key]===false;});
-    const visible=['tasks','routine','finance','pc'].filter(key=>modules[key]!==false).length;
-    const strip=main.querySelector('.overview-stats');strip.hidden=!visible;strip.style.setProperty('--stat-count',visible);
-    const gauge=main.querySelector('.decision-gauge');
-    if(gauge)gauge.style.setProperty('--gauge-value',`${percent(state.counts.pending_review||0,state.jobs.length)}%`);
-    const finance=overviewFinance();
-    const movement=Math.max(0,finance.income)+Math.max(0,finance.expense);
-    const incomeRatio=percent(Math.max(0,finance.income),movement);
-    main.querySelector('.money-income').style.width=`${incomeRatio}%`;
-    main.querySelector('.money-expense').style.width=`${movement?100-incomeRatio:0}%`;
-    const agenda=main.querySelector('.overview-agenda');
-    if(agenda)agenda.hidden=modules.routine===false;
-    for(const [selector,key] of [['.tasks-panel','tasks'],['.routine-panel','routine'],['.finance-panel','finance'],['.pc-panel','pc'],['.overview-shortcuts','shortcuts']]){
-      const el=main.querySelector(selector);if(el)el.hidden=modules[key]===false;
-    }
-  }
+  if(state.view==='overview')decorateHoje(entering);
 }
 function pageHeading(title,subtitle,action='') {return `<section class="page-heading"><div><h1>${title}</h1><p>${subtitle}</p></div>${action}</section>`;}
 function sectionLink(view,label='Ver tudo'){return `<a class="section-link" href="#${view}" data-view="${view}">${label} ${icon('arrow',15)}</a>`;}
@@ -647,70 +634,344 @@ function overviewFinance(){
     `Bancos · consultados pelo Kito em ${fmtTime(new Date(oldest).toISOString())}`;
   return {balance:insights.netCents,income:insights.incomeCents,expense:insights.expenseCents,source,bank:true};
 }
+// ── Saúde ──
+// Rascunho das medidas enquanto o usuário mexe nos controles; some depois de salvar.
+let healthDraft=null;
+const HEALTH_LIMITS={height:{min:130,max:220,step:1,unit:'cm',label:'Altura'},weight:{min:35,max:200,step:.5,unit:'kg',label:'Peso'}};
+const decimal=value=>String(value).replace('.',',');
+const shortDay=day=>`${day.slice(8)}/${day.slice(5,7)}`;
+function healthMeasures(){
+  const h=state.hub.health;
+  return healthDraft||{height:h.height_cm||175,weight:h.weights.length?h.weights.at(-1).grams/1000:75};
+}
+const bodyIndex=({height,weight})=>decimal((weight/(height/100)**2).toFixed(1));
+function sleepHours({bed,wake}){
+  const minutes=value=>Number(value.slice(0,2))*60+Number(value.slice(3));
+  const total=(minutes(wake)-minutes(bed)+1440)%1440;
+  return `${Math.floor(total/60)} h ${String(total%60).padStart(2,'0')}`;
+}
+function healthSlider(key,value){
+  const l=HEALTH_LIMITS[key];
+  return `<div class="health-measure">
+    <div class="health-measure-head"><label for="health-${key}">${l.label}</label><output><span data-health-value="${key}">${decimal(value)}</span> <small>${l.unit}</small></output></div>
+    <div class="health-stepper">
+      <button type="button" data-action="health-step" data-key="${key}" data-step="${-l.step}" aria-label="Diminuir ${l.label.toLowerCase()}">−</button>
+      <input id="health-${key}" type="range" data-health="${key}" min="${l.min}" max="${l.max}" step="${l.step}" value="${value}">
+      <button type="button" data-action="health-step" data-key="${key}" data-step="${l.step}" aria-label="Aumentar ${l.label.toLowerCase()}">+</button>
+    </div></div>`;
+}
+function weightChart(weights){
+  if(weights.length<2)return `<p class="health-empty">${weights.length?'Salve o peso em outro dia para ver a evolução.':'Salve suas medidas para começar o histórico de peso.'}</p>`;
+  const kilos=weights.map(w=>w.grams/1000),low=Math.floor(Math.min(...kilos))-1,high=Math.ceil(Math.max(...kilos))+1;
+  const times=weights.map(w=>Date.parse(w.day)),span=times.at(-1)-times[0]||1;
+  const x=i=>34+(times[i]-times[0])/span*292,y=kg=>12+(high-kg)/(high-low)*64;
+  const grid=[high,(high+low)/2,low].map(kg=>`<path class="health-grid-line" d="M30 ${y(kg)}H330"/><text x="0" y="${y(kg)+4}">${decimal(Math.round(kg*10)/10)}</text>`).join('');
+  return `<svg class="health-chart" viewBox="0 0 336 88" role="img" aria-label="Peso de ${decimal(kilos[0])} para ${decimal(kilos.at(-1))} quilos">${grid}
+    <path class="health-line" d="${kilos.map((kg,i)=>`${i?'L':'M'}${x(i).toFixed(1)} ${y(kg).toFixed(1)}`).join('')}"/>
+    <circle cx="${x(kilos.length-1)}" cy="${y(kilos.at(-1))}" r="4"/></svg>
+    <div class="health-range"><span>${shortDay(weights[0].day)}</span><span>${shortDay(weights.at(-1).day)}</span></div>`;
+}
+// Horas dormidas nas últimas sete noites; dias sem registro ficam em branco.
+function sleepChart(nights){
+  const hours=n=>{const minutes=v=>Number(v.slice(0,2))*60+Number(v.slice(3));return ((minutes(n.wake)-minutes(n.bed)+1440)%1440)/60;};
+  const top=Math.max(10,...nights.map(hours));
+  const bars=Array.from({length:7},(_,i)=>{
+    const date=new Date();date.setDate(date.getDate()-(6-i));
+    const night=nights.find(n=>n.day===localDayOf(date)),x=i*48+12,height=night?hours(night)/top*70:0;
+    return `<rect class="sleep-slot" x="${x}" y="16" width="24" height="70" rx="6"/>${night?`<rect class="sleep-bar" x="${x}" y="${86-height}" width="24" height="${height}" rx="6"/><text x="${x+12}" y="11">${decimal(Math.round(hours(night)*10)/10)}</text>`:''}<text x="${x+12}" y="101">${new Intl.DateTimeFormat('pt-BR',{weekday:'short'}).format(date).replace('.','')}</text>`;
+  }).join('');
+  return `<svg class="sleep-chart" viewBox="0 0 336 106" role="img" aria-label="Sono nas últimas sete noites: ${nights.length} registradas">${bars}</svg>`;
+}
+function healthView(){
+  const h=state.hub.health,m=healthMeasures(),meal=h.meals.at(-1);
+  const unsaved=!!healthDraft||!h.height_cm;
+  return `<div class="saude">
+    <section class="panel saude-stage"><h1>Seu Kito</h1>
+      <div class="mascot-holder"><img src="/kito-mark.png" alt="Kito"></div>
+      <p>Arraste para girar. Clique no Kito para ele pular.</p></section>
+    <div class="saude-side">
+      <section class="panel health-card"><h2>Suas medidas</h2>
+        ${h.height_cm?'':'<p class="health-empty">Ajuste para as suas medidas e salve.</p>'}
+        ${healthSlider('height',m.height)}${healthSlider('weight',m.weight)}
+        <div class="health-index"><span>Índice de massa corporal</span><strong data-health-value="index">${h.height_cm||healthDraft?bodyIndex(m):'—'}</strong></div>
+        <button type="button" class="button primary" data-action="save-health" ${unsaved?'':'disabled'}>${icon('check',16)}<span>Salvar medidas</span></button></section>
+      <div class="health-tiles">
+        <section class="panel"><h2>Refeição</h2><strong>${meal?meal.time:'—'}</strong><span>${meal?text(meal.title):'Nada hoje'}</span></section>
+        <section class="panel"><h2>Sono</h2><strong>${h.sleep?sleepHours(h.sleep):'—'}</strong><span>${h.sleep?(h.sleep.day===localDay()?`dormiu às ${h.sleep.bed}`:`em ${shortDay(h.sleep.day)}`):'Sem registro'}</span></section>
+        <section class="panel"><h2>Passos</h2><strong>6.240</strong><span>exemplo</span></section>
+      </div>
+      <div class="health-actions">${button('Registrar refeição','add-health-meal')}${button('Registrar sono','add-health-sleep','moon','button outline')}</div>
+      </div><div class="saude-side">
+      <section class="panel health-card"><h2>Peso</h2>${weightChart(h.weights)}</section>
+      <section class="panel health-card"><h2>Sono nas últimas 7 noites</h2>${sleepChart(h.nights)}</section>
+      <section class="panel health-card"><h2>Refeições de hoje</h2>${h.meals.length?`<ul class="health-meals">${h.meals.map(r=>`<li><time>${r.time}</time><span>${text(r.title)}</span><button type="button" class="icon-button" data-action="remove-health-meal" data-id="${r.id}" aria-label="Remover ${escapeHTML(r.title)}">${icon('trash',15)}</button></li>`).join('')}</ul>`:'<p class="health-empty">Registre o que comeu e o horário aparece aqui.</p>'}</section>
+    </div></div>`;
+}
+// Atualiza o bonequinho e os números sem redesenhar a tela, para o controle não perder o foco.
+function setHealthMeasure(key,value){
+  const l=HEALTH_LIMITS[key],next={...healthMeasures(),[key]:Math.max(l.min,Math.min(l.max,value))};
+  healthDraft=next;
+  $(`#health-${key}`).value=next[key];
+  $(`[data-health-value="${key}"]`).textContent=decimal(next[key]);
+  $('[data-health-value="index"]').textContent=bodyIndex(next);
+  $('[data-action="save-health"]').disabled=false;
+  window.kitoMascot?.set(next.height,next.weight);
+}
+
+// ── Tela Hoje ──
+const monthName = month => new Intl.DateTimeFormat('pt-BR',{month:'long'}).format(new Date(`${month}-01T12:00:00`));
+// Dias entre hoje e a data (negativo = já passou).
+const daysUntil = day => Math.round((Date.parse(`${day.slice(0,10)}T12:00:00`)-Date.parse(`${localDay()}T12:00:00`))/86400000);
+const dueText = day => {const n=daysUntil(day);return n<0?'atrasada':n===0?'vence hoje':n===1?'vence amanhã':`${day.slice(8,10)}/${day.slice(5,7)}`;};
+// Contas do mês, mais as avulsas do mês passado ainda em aberto e as do mês que vem já perto de vencer.
+const openBills = () => state.hub.modules.finance===false?[]:[
+  ...(state.financePrevious?.bills?.bills||[]).filter(b=>!b.repeat_monthly),
+  ...(state.financeCurrent?.bills?.bills||[]),
+  ...(state.financeNext?.bills?.bills||[]).filter(b=>daysUntil(b.due_on)<=7)
+].filter(b=>!b.paid).sort((a,b)=>a.due_on.localeCompare(b.due_on));
+function hojeSummary(){
+  const parts=[];
+  const urgent=openBills().filter(b=>daysUntil(b.due_on)<=1);
+  if(urgent.length===1)parts.push(`${escapeHTML(urgent[0].description)} ${daysUntil(urgent[0].due_on)<0?'está atrasada':dueText(urgent[0].due_on)}`);
+  else if(urgent.length)parts.push(`${urgent.length} contas pedem atenção`);
+  const overdue=state.hub.modules.tasks===false?0:state.hub.tasks.filter(t=>!t.done&&t.due_date&&daysUntil(t.due_date)<0).length;
+  if(overdue)parts.push(plural(overdue,'tarefa atrasada','tarefas atrasadas'));
+  const pending=state.counts.pending_review||0;
+  if(pending)parts.push(plural(pending,'vaga para revisar','vagas para revisar'));
+  if(!parts.length)return 'Nada urgente por aqui.';
+  const joined=parts.length>1?`${parts.slice(0,-1).join(', ')} e ${parts.at(-1)}`:parts[0];
+  return `${joined.charAt(0).toLocaleUpperCase('pt-BR')}${joined.slice(1)}.`;
+}
+// Gasto acumulado dia a dia do mês atual e do anterior, mais a previsão pelo ritmo médio.
+function spendSeries(){
+  const now=state.financeCurrent,before=state.financePrevious;
+  if(!now?.daily?.length)return null;
+  let total=0;
+  const current=now.daily.filter(d=>!d.future).map(d=>(total+=d.expenseCents));
+  let past=0;
+  const previous=(before?.month===shiftMonth(now.month,-1)?before.daily:[]).map(d=>(past+=d.expenseCents));
+  const days=now.daily.length;
+  const average=current.length?total/current.length:0;
+  // Previsão: com o mês anterior, soma o que ainda se gastou dali até o fim (contas do começo do mês não inflam);
+  // sem ele, usa o ritmo médio.
+  const rest=past>0&&current.length?past-previous[Math.min(current.length,previous.length)-1]:average*(days-current.length);
+  // Nunca abaixo do que já está lançado para os próximos dias.
+  const scheduled=now.daily.filter(d=>d.future).reduce((sum,d)=>sum+d.expenseCents,0);
+  const forecast=current.length>=3&&current.length<days&&total>0?total+Math.max(0,rest,scheduled):null;
+  return {month:now.month,days,current,previous:past>0?previous:[],total,average,forecast};
+}
+function niceStep(value){
+  const base=10**Math.floor(Math.log10(Math.max(1,value)));
+  return [1,2,2.5,5,10].map(f=>f*base).find(step=>step>=value);
+}
+// Reembolsos fazem o acumulado descer: a escala usa o maior ponto, não o último.
+const spendPeak = series => Math.max(...series.current,...series.previous,series.forecast||0,1);
+const chartBox={width:640,height:210,left:46,right:8,top:10,bottom:24};
+function spendChart(series){
+  // Em janelas largas o desenho é mais comprido, para o gráfico não crescer em altura.
+  chartBox.width=innerWidth>=1200?960:640;
+  const {width,height,left,right,top,bottom}=chartBox;
+  const peak=spendPeak(series);
+  const step=niceStep(peak/4),max=step*Math.max(1,Math.ceil(peak/step));
+  const slots=Math.max(series.days,series.previous.length);
+  const x=i=>left+(width-left-right)*i/Math.max(1,slots-1);
+  const y=v=>height-bottom-(height-top-bottom)*Math.max(0,v)/max;
+  const line=values=>values.map((v,i)=>`${i?'L':'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  const grid=Array.from({length:Math.round(max/step)+1},(_,i)=>i*step).map(v=>`<line class="spend-grid" x1="${left}" x2="${width-right}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="spend-axis" x="${left-8}" y="${(y(v)+4).toFixed(1)}" text-anchor="end">${hideBalances?'••':v===0?'0':escapeHTML(compactMoney(v).replace('R$','').trim())}</text>`).join('');
+  const ticks=[1,5,10,15,20,25,series.days].map(day=>`<text class="spend-axis" x="${x(day-1).toFixed(1)}" y="${height-6}" text-anchor="${day===series.days?'end':'middle'}">${day}</text>`).join('');
+  const last=series.current.length-1;
+  const area=series.current.length>1?`<path class="spend-area" d="${line(series.current)}L${x(last).toFixed(1)} ${y(0).toFixed(1)}L${left} ${y(0).toFixed(1)}Z"/>`:'';
+  const forecast=series.forecast===null?'':`<path class="spend-forecast" d="M${x(last).toFixed(1)} ${y(series.total).toFixed(1)}L${x(series.days-1).toFixed(1)} ${y(series.forecast).toFixed(1)}"/>`;
+  const label=hideBalances?'Gasto acumulado no mês (valores ocultos)':`Gasto acumulado em ${monthName(series.month)}: ${money(series.total)}`;
+  return `<div class="spend-chart" data-spend-chart><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHTML(label)}">
+    <defs><linearGradient id="spend-fill" x1="0" x2="0" y1="0" y2="1"><stop class="spend-stop" offset="0"/><stop class="spend-stop end" offset="1"/></linearGradient></defs>
+    ${grid}${ticks}${area}${series.previous.length>1?`<path class="spend-previous" d="${line(series.previous)}"/>`:''}${forecast}
+    ${series.current.length>1?`<path class="spend-current" pathLength="1" d="${line(series.current)}"/>`:''}
+    <circle class="spend-dot" cx="${x(last).toFixed(1)}" cy="${y(series.total).toFixed(1)}" r="4"/>
+    <g class="spend-hover" hidden><line class="spend-cursor" y1="${top}" y2="${height-bottom}"/><circle class="spend-dot" r="4"/></g>
+  </svg><div class="spend-tip" hidden></div></div>`;
+}
+function moveSpendTip(event){
+  const chart=event.target.closest?.('[data-spend-chart]');
+  const series=chart&&spendSeries();
+  if(!series)return;
+  const svg=chart.querySelector('svg'),box=svg.getBoundingClientRect();
+  const {width,left,right}=chartBox,slots=Math.max(series.days,series.previous.length);
+  const sx=(event.clientX-box.left)/box.width*width;
+  const i=Math.max(0,Math.min(slots-1,Math.round((sx-left)/(width-left-right)*(slots-1))));
+  const x=left+(width-left-right)*i/Math.max(1,slots-1);
+  const hover=chart.querySelector('.spend-hover'),tip=chart.querySelector('.spend-tip');
+  hover.removeAttribute('hidden');
+  hover.querySelector('line').setAttribute('x1',x);hover.querySelector('line').setAttribute('x2',x);
+  const dot=hover.querySelector('circle'),shown=series.current[i];
+  dot.toggleAttribute('hidden',shown===undefined);
+  if(shown!==undefined){
+    // Reaproveita a escala do ponto final para posicionar o marcador.
+    const peak=spendPeak(series),step=niceStep(peak/4),max=step*Math.max(1,Math.ceil(peak/step));
+    dot.setAttribute('cx',x);dot.setAttribute('cy',chartBox.height-chartBox.bottom-(chartBox.height-chartBox.top-chartBox.bottom)*Math.max(0,shown)/max);
+  }
+  const line=(month,value)=>value===undefined?'':`<span><i>${escapeHTML(monthName(month))}</i>${displayMoney(value)}</span>`;
+  tip.innerHTML=`<strong>Dia ${i+1}</strong>${line(series.month,shown)}${line(shiftMonth(series.month,-1),series.previous[i])}`;
+  tip.hidden=false;
+  const offset=x/width*box.width;
+  tip.style.left=`${Math.max(0,Math.min(box.width-tip.offsetWidth,offset-tip.offsetWidth/2))}px`;
+}
+function hideSpendTip(event){
+  const chart=event.target.closest?.('[data-spend-chart]');
+  if(!chart||chart.contains(event.relatedTarget))return;
+  chart.querySelector('.spend-tip').hidden=true;
+  chart.querySelector('.spend-hover').setAttribute('hidden','');
+}
+main.addEventListener('pointermove',moveSpendTip);
+main.addEventListener('pointerout',hideSpendTip);
+function hojeMoney(){
+  const finances=overviewFinance(),series=spendSeries();
+  const month=state.financeCurrent?.month||localDay().slice(0,7);
+  // Com valores ocultos, nem o sinal do mês aparece.
+  const negative=!hideBalances&&finances.balance<0;
+  const untouched=!finances.income&&!finances.expense&&!series?.total&&!series?.previous.at(-1);
+  if(untouched)return `<section class="panel hoje-money finance-panel is-empty">
+    <div class="hoje-head"><h2>Dinheiro em ${escapeHTML(monthName(month))}</h2>${sectionLink('finance','Finanças')}</div>
+    <div class="hoje-welcome"><img src="/kito-mark.png" alt=""><h3>Seu mês começa aqui</h3>
+      <p>Registre um gasto ou uma entrada, ou conecte seu banco em Finanças. O gráfico do mês aparece neste espaço.</p>
+      ${button('Novo lançamento','add-finance')}</div></section>`;
+  let spentNote='';
+  if(series?.previous.length&&!hideBalances){
+    const same=series.previous[Math.min(series.current.length,series.previous.length)-1];
+    const diff=series.total-same;
+    spentNote=diff===0?`igual a ${monthName(shiftMonth(month,-1))} até aqui`:`${displayMoney(Math.abs(diff))} a ${diff<0?'menos':'mais'} que ${monthName(shiftMonth(month,-1))} até aqui`;
+  }
+  const hasSpend=series&&(series.total>0||series.previous.length);
+  const top=(state.financeCurrent?.categories||[]).slice(0,3);
+  const legend=hasSpend?`<div class="spend-legend"><span class="key-current">${escapeHTML(monthName(month))}</span>${series.previous.length?`<span class="key-previous">${escapeHTML(monthName(shiftMonth(month,-1)))}</span>`:''}${series.forecast===null?'':`<span class="key-forecast">previsão: ${displayMoney(series.forecast)}</span>`}</div>`:'';
+  return `<section class="panel hoje-money finance-panel">
+    <div class="hoje-head"><h2>${hideBalances?'Resultado de':negative?'Faltou em':'Sobrou em'} ${escapeHTML(monthName(month))}</h2><div class="hoje-head-actions">${balanceButton()}${sectionLink('finance','Finanças')}</div></div>
+    <strong class="finance-balance${negative?' negative':''}"${hideBalances?'':` data-count="${Number(finances.balance)}"`}>${displayMoney(finances.balance)}</strong>
+    <dl class="hoje-stats">
+      <div><dt>Entrou</dt><dd>${displayMoney(finances.income)}</dd></div>
+      <div><dt>Saiu</dt><dd>${displayMoney(finances.expense)}</dd>${spentNote?`<small>${spentNote}</small>`:''}</div>
+      ${series?`<div><dt>Média por dia</dt><dd>${displayMoney(Math.round(series.average))}</dd><small>em ${plural(series.current.length,'dia','dias')}</small></div>`:''}
+    </dl>
+    ${hasSpend?`${legend}${spendChart(series)}`:`<div class="hoje-empty"><p>Os gastos de ${escapeHTML(monthName(month))} aparecem aqui conforme forem registrados.</p>${button('Novo lançamento','add-finance','plus','button outline')}</div>`}
+    ${top.length?`<ul class="hoje-categories">${top.map(c=>`<li><span>${escapeHTML(c.name)}</span><strong>${displayMoney(c.amountCents)}</strong>${meter(percent(c.amountCents,top[0].amountCents),100,{tone:c.tone,label:`${c.name} em relação ao maior gasto`,compact:true})}</li>`).join('')}</ul>`:''}
+    <small class="finance-source">${escapeHTML(finances.source)}</small>
+  </section>`;
+}
+function hojeNext(){
+  const h=state.hub,rows=[];
+  const now=new Date().toTimeString().slice(0,5);
+  if(h.modules.tasks!==false)for(const t of h.tasks.filter(t=>!t.done&&t.due_date&&daysUntil(t.due_date)<=0))
+    rows.push({sort:daysUntil(t.due_date)<0?'00:00':'99:00',when:daysUntil(t.due_date)<0?'Atrasada':'Hoje',title:t.title,view:'tasks',icon:'check',warn:daysUntil(t.due_date)<0});
+  if(h.modules.routine!==false)for(const r of h.routines.filter(r=>!r.done&&(!r.time||r.time>=now)))
+    rows.push({sort:r.time||'99:99',when:r.time||'Hoje',title:r.title,view:'routine',icon:'repeat'});
+  rows.sort((a,b)=>a.sort.localeCompare(b.sort));
+  const bills=openBills().slice(0,3);
+  const list=rows.slice(0,bills.length?4:7);
+  const showAgenda=h.modules.tasks!==false||h.modules.routine!==false;
+  if(!showAgenda&&!bills.length)return '';
+  return `<section class="panel hoje-next">
+    ${showAgenda?`<div class="hoje-head"><h2>Próximos</h2>${h.modules.routine!==false?sectionLink('routine','Rotina'):sectionLink('tasks','Tarefas')}</div>
+    ${list.length?`<ul class="hoje-list">${list.map(r=>`<li><a href="#${r.view}" data-view="${r.view}"><time class="${r.warn?'warn':''}">${escapeHTML(r.when)}</time><span>${text(r.title)}</span>${icon(r.icon,15)}</a></li>`).join('')}</ul>${rows.length>list.length?`<p class="hoje-more">e mais ${rows.length-list.length}</p>`:''}`:`<div class="hoje-empty"><p>Nada mais marcado para hoje.</p>${h.modules.tasks!==false?button('Nova tarefa','add-task','plus','button outline'):''}</div>`}`:''}
+    ${bills.length?`<h3>A pagar</h3><ul class="hoje-list">${bills.map(b=>`<li><a href="#finance" data-view="finance"><time class="${daysUntil(b.due_on)<=1?'warn':''}">${escapeHTML(dueText(b.due_on))}</time><span>${text(b.description)}</span><strong>${displayMoney(b.amount_cents)}</strong></a></li>`).join('')}</ul>`:''}
+  </section>`;
+}
+// Os próximos sete dias: o que vence em cada um, de tarefas e contas.
+function hojeWeek(){
+  const {modules,tasks}=state.hub;
+  const withTasks=modules.tasks!==false,withBills=modules.finance!==false;
+  if(!withTasks&&!withBills)return '';
+  const bills=openBills();
+  const days=Array.from({length:7},(_,i)=>{
+    const date=new Date();date.setDate(date.getDate()+i);
+    const day=localDayOf(date);
+    const items=[
+      ...(withBills?bills.filter(b=>b.due_on===day).map(b=>({view:'finance',kind:'bill',title:b.description})):[]),
+      ...(withTasks?tasks.filter(t=>!t.done&&t.due_date?.slice(0,10)===day).map(t=>({view:'tasks',kind:'task',title:t.title})):[])
+    ];
+    const weekday=i===0?'Hoje':new Intl.DateTimeFormat('pt-BR',{weekday:'short'}).format(date).replace('.','');
+    return `<li class="${i===0?'today':''}"><p><span>${weekday}</span><strong>${date.getDate()}</strong></p>
+      ${items.slice(0,2).map(item=>`<a href="#${item.view}" data-view="${item.view}" class="week-item ${item.kind}" title="${escapeHTML(item.title)}">${text(item.title)}</a>`).join('')}
+      ${items.length>2?`<small>mais ${items.length-2}</small>`:items.length?'':'<small>Livre</small>'}</li>`;
+  }).join('');
+  return `<section class="panel hoje-week" aria-label="Próximos sete dias"><ol>${days}</ol></section>`;
+}
+function hojeShortcuts(){
+  if(state.hub.modules.shortcuts===false)return '';
+  const links=state.hub.shortcuts.slice(0,6);
+  return `<section class="panel hoje-links"><div class="hoje-head"><h2>Atalhos</h2>${sectionLink('shortcuts','Todos')}</div>
+    ${links.length?`<ul>${links.map(s=>`<li><a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${icon('link',15)}<span>${text(s.label)}</span></a></li>`).join('')}</ul>`
+      :`<div class="hoje-empty"><p>Guarde aqui os sites que você abre todo dia.</p>${button('Adicionar atalho','add-shortcut','plus','button outline')}</div>`}</section>`;
+}
+function hojeJobs(){
+  const pending=state.jobs.filter(j=>j.status==='pending_review').sort((a,b)=>(b.match_score??-1)-(a.match_score??-1)).slice(0,3);
+  return `<section class="panel hoje-jobs review-panel">
+    <div class="hoje-head"><h2>Vagas novas para você</h2>${sectionLink('vagas','Vagas')}</div>
+    ${state.hub.automation?.daily_search&&lastSearchText(state.hub.automation.last_search)?`<p class="hoje-note">${escapeHTML(lastSearchText(state.hub.automation.last_search))}</p>`:''}
+    ${pending.length?`<div class="job-list">${pending.map(j=>`<button type="button" class="job-row job-compact" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}</strong><small>${text(j.company)}</small></span>${Number.isInteger(j.match_score)?`<span class="hoje-score ${toneClass(scoreTone(j.match_score))}" title="Aderência estimada">${j.match_score}/100</span>`:''}</button>`).join('')}</div>`
+    :state.jobs.length?'<div class="hoje-empty"><p>Nenhuma vaga esperando revisão.</p></div>':`<div class="hoje-empty"><p>Salve uma vaga pelo link do anúncio para acompanhar a candidatura.</p>${button('Adicionar vaga','add-job','plus','button outline')}</div>`}
+  </section>`;
+}
+function hojeMail(){
+  const unread=Number(state.mailStatus?.unread||0);
+  const thread=state.mailThreads[0],replied=state.jobs.find(j=>j.status==='submitted'&&j.stage==='replied');
+  const latest=thread?`${thread.messages?.at(-1)?.from||'Remetente'}: ${thread.subject||'(sem assunto)'}`:replied?`${replied.company} respondeu sobre ${replied.title}`:'';
+  const connected=state.mailStatus?.connected;
+  return `<a class="panel hoje-mail" href="#correio" data-view="correio">
+    <span class="hoje-head"><span class="hoje-title">Correio</span>${icon('mail',18)}</span>
+    ${unread?`<strong class="hoje-big">${unread}</strong><span>${unread===1?'e-mail não lido':'e-mails não lidos'}</span>`:`<span class="hoje-quiet">${!state.mailStatus?'Consultando…':connected?'Nenhum e-mail não lido.':'Conecte seu e-mail para ver as respostas aqui.'}</span>`}
+    ${latest?`<small>${escapeHTML(latest)}</small>`:''}
+  </a>`;
+}
+// Resumo da Saúde: só o que foi registrado de verdade.
+function hojeHealth(){
+  if(state.hub.modules.health===false)return '';
+  const h=state.hub.health,weights=h.weights,meal=h.meals.at(-1);
+  const latest=weights.at(-1),change=latest&&weights.length>1?(latest.grams-weights[0].grams)/1000:null;
+  const sleep=h.sleep?`Sono ${sleepHours(h.sleep)}${h.sleep.day===localDay()?'':` em ${shortDay(h.sleep.day)}`}`:'';
+  const extras=[sleep,meal?`${text(meal.title)} às ${meal.time}`:''].filter(Boolean);
+  let spark='';
+  if(change!==null){
+    const grams=weights.map(w=>w.grams),low=Math.min(...grams),span=Math.max(...grams)-low||1;
+    spark=`<svg class="hoje-spark" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="${grams.map((g,i)=>`${i?'L':'M'}${(4+i/(grams.length-1)*292).toFixed(1)} ${(36-(g-low)/span*32).toFixed(1)}`).join('')}"/></svg>`;
+  }
+  return `<section class="panel hoje-health"><div class="hoje-head"><h2>Saúde</h2>${sectionLink('health','Abrir')}</div>
+    ${latest?`<p class="hoje-weight"><strong>${decimal(latest.grams/1000)} kg</strong>${change?`<span>${decimal(Math.abs(Math.round(change*10)/10))} kg a ${change<0?'menos':'mais'}</span>`:''}</p>${spark}`
+      :'<p class="hoje-health-empty">Salve seu peso e altura para acompanhar aqui.</p>'}
+    ${extras.length?`<p class="hoje-health-extras">${extras.map(e=>`<span>${e}</span>`).join('')}</p>`:''}</section>`;
+}
 function overviewView(){
-  const h=state.hub,jobs=state.jobs,pending=state.counts.pending_review||0;
-  const finances=overviewFinance();
-  const activeTasks=h.tasks.filter(t=>!t.done),doneR=h.routines.filter(r=>r.done).length;
   const hour=new Date().getHours();
   const greeting=hour<5?'Boa noite':hour<12?'Bom dia':hour<18?'Boa tarde':'Boa noite';
-  const completedTasks=h.tasks.length-activeTasks.length;
-  const taskProgress=percent(completedTasks,h.tasks.length);
-  const routineProgress=percent(doneR,h.routines.length);
   const today=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
-  const agenda=[...h.routines].sort((a,b)=>(a.time||'99:99').localeCompare(b.time||'99:99')).slice(0,6);
-  const overdue=activeTasks.filter(t=>t.due_date&&t.due_date.slice(0,10)<localDay()).length;
-  const summary=[
-    activeTasks.length?`<strong>${activeTasks.length} ${activeTasks.length===1?'tarefa aberta':'tarefas abertas'}</strong>${overdue?` (${overdue} ${overdue===1?'atrasada':'atrasadas'})`:''}`:'nenhuma tarefa pendente',
-    pending?`<strong>${pending} ${pending===1?'vaga para revisar':'vagas para revisar'}</strong>`:'',
-    h.routines.length?`${doneR} de ${h.routines.length} ${h.routines.length===1?'hábito feito':'hábitos feitos'}`:''
-  ].filter(Boolean);
-  const summaryText=summary.length>1?`${summary.slice(0,-1).join(', ')} e ${summary.at(-1)}`:summary[0];
-  const monthName=new Intl.DateTimeFormat('pt-BR',{month:'long'}).format(new Date());
-  const todayLabel=today.charAt(0).toUpperCase()+today.slice(1);
-  return `<section class="dashboard-intro">
-    <div class="intro-content">
-      <h1>${greeting}${state.hub.profile?.name?`, ${escapeHTML(state.hub.profile.name.split(/\s+/)[0])}`:''}</h1>
-      <p>${escapeHTML(todayLabel)}. Você tem ${summaryText}.</p>
+  const name=state.hub.profile?.name?`, ${escapeHTML(state.hub.profile.name.split(/\s+/)[0])}`:'';
+  const showMoney=state.hub.modules.finance!==false,next=hojeNext(),health=hojeHealth();
+  return `<div class="hoje">
+    <section class="dashboard-intro">
+      <div class="intro-content"><h1>${greeting}${name}</h1><p>${escapeHTML(today.charAt(0).toUpperCase()+today.slice(1))}. ${hojeSummary()}</p></div>
+      ${state.hub.modules.tasks!==false?`<div class="intro-actions"></div>`:''}
+    </section>
+    <div class="hoje-grid">
+      ${hojeWeek()}${showMoney?hojeMoney():''}${next}${health}${hojeJobs()}${hojeMail()}${hojeShortcuts()}
     </div>
-    <div class="intro-actions">${button('Nova tarefa','add-task','plus')}${button('Ver vagas','go-vagas','briefcase','button outline')}</div>
-  </section>
-  <section class="overview-stats" aria-label="Resumo do dia">
-    <div class="stat-cell">
-      <div class="stat-heading">${iconTile('checklist','orange',{size:'sm'})}<span>Tarefas em aberto</span></div>
-      <strong>${activeTasks.length}</strong>
-      <small>${completedTasks} de ${h.tasks.length} concluídas</small>
-      <progress class="progress-meter metric-progress meter tone-orange" value="${taskProgress}" max="100" aria-label="${taskProgress}% das tarefas concluídas"></progress>
-    </div>
-    <div class="stat-cell">
-      <div class="stat-heading">${iconTile('repeat','teal',{size:'sm'})}<span>Rotina de hoje</span></div>
-      <strong>${doneR}<em>/${h.routines.length}</em></strong>
-      <small>${h.routines.length?`${routineProgress}% do dia concluído`:'Nenhum hábito criado'}</small>
-      <progress class="progress-meter metric-progress meter tone-teal" value="${routineProgress}" max="100" aria-label="${routineProgress}% da rotina concluída"></progress>
-    </div>
-    <div class="stat-cell">
-      <div class="stat-heading">${iconTile('wallet','green',{size:'sm'})}<span>Resultado de ${escapeHTML(monthName)}</span></div>
-      <strong class="amount-stat">${displayMoney(finances.balance)}</strong>
-      <div class="money-track" aria-label="Proporção de entradas e saídas"><span class="money-income"></span><span class="money-expense"></span></div>
-      <span class="metric-caption"><span class="money-key income-key"></span> Entradas <span class="money-key expense-key"></span> Saídas</span>
-    </div>
-    <div class="stat-cell">
-      <div class="stat-heading">${iconTile('monitor','gray',{size:'sm'})}<span>Memória em uso</span></div>
-      <strong data-pc-value="overview-memory">${state.pc?.memory_percent??'—'}<em>${state.pc?'%':''}</em></strong>
-      <small>Neste computador agora</small>
-      <progress data-pc-meter="overview-memory" class="progress-meter metric-progress meter tone-blue" value="${state.pc?.memory_percent||0}" max="100" aria-label="Uso da memória"></progress>
-    </div>
-  </section>
-  <div class="dashboard-grid"><div class="dashboard-main"><section class="panel review-panel">${cardHeading(`Vagas${pending?`<span class="panel-count">${pending} para revisar</span>`:''}`,sectionLink('vagas'))}<div class="job-list">${jobs.length?jobs.slice(0,4).map(j=>jobRow(j,true)).join(''):empty('Nenhuma vaga ainda','Salve uma vaga pelo link do anúncio para acompanhar a candidatura.','add-job','Adicionar vaga')}</div></section>
-  <section class="panel tasks-panel">${cardHeading('Em andamento',sectionLink('tasks','Tarefas'))}<div class="task-list">${activeTasks.length?activeTasks.slice(0,5).map(t=>taskRow(t,true)).join(''):empty('Tudo em dia','Nenhuma tarefa pendente.','add-task','Criar tarefa')}</div></section></div>
-  <div class="dashboard-aside"><section class="panel routine-panel">${cardHeading('Rotina',sectionLink('routine'))}<div class="progress-header"><span><strong>${doneR} de ${h.routines.length}</strong> feitos hoje</span><span>${routineProgress}%</span></div><progress class="progress-meter meter tone-teal" value="${routineProgress}" max="100" aria-label="Progresso da rotina"></progress><div class="mini-routines">${h.routines.length?h.routines.slice(0,3).map(r=>routineRow(r,true)).join(''):'<p class="empty-small">Adicione hábitos para acompanhar seus dias.</p>'}</div></section>
-  <section class="panel finance-panel">${cardHeading('Finanças',state.hub.modules.finance?sectionLink('finance'):'')}<span class="finance-label">Resultado de ${escapeHTML(monthName)}</span><strong class="finance-balance">${displayMoney(finances.balance)}</strong><div class="finance-split"><span>Entrou <strong>${displayMoney(finances.income)}</strong></span><span>Saiu <strong>${displayMoney(finances.expense)}</strong></span></div>${finances.top?`<div class="finance-top-category">${finTile(finances.top,{size:'sm',round:true})}<span>Maior gasto: <strong>${escapeHTML(finances.top.name)}</strong></span><span class="finance-top-value">${displayMoney(finances.top.amountCents)}</span></div>`:''}<small class="finance-source">${escapeHTML(finances.source)}</small>${balanceButton()}</section>
-  <section class="panel pc-panel">${cardHeading('Este computador',sectionLink('pc','Detalhes'))}<div class="pc-mini"><div><span>CPU</span><strong data-pc-value="mini-cpu">${state.pc?.cpu_percent===null?'—':(state.pc?.cpu_percent??'—')+'%'}</strong></div><progress data-pc-meter="mini-cpu" class="progress-meter compact meter tone-blue" value="${state.pc?.cpu_percent||0}" max="100" aria-label="Uso da CPU"></progress><div><span>Memória</span><strong data-pc-value="mini-memory">${state.pc?.memory_percent??'—'}%</strong></div><progress data-pc-meter="mini-memory" class="progress-meter compact meter tone-purple" value="${state.pc?.memory_percent||0}" max="100" aria-label="Uso da memória"></progress></div></section></div></div>
-  ${h.shortcuts.length?`<section class="overview-shortcuts"><div class="shortcuts-heading"><h2>Acesso rápido</h2>${sectionLink('shortcuts','Gerenciar')}</div><div class="shortcut-inline">${h.shortcuts.slice(0,6).map(s=>`<a target="_blank" rel="noopener noreferrer" href="${escapeHTML(s.url)}">${icon('external',15)}${text(s.label)}</a>`).join('')}</div></section>`:''}
-  <section class="overview-spaces"><div class="shortcuts-heading"><h2>Espaços</h2>${sectionLink('spaces','Ver todos')}</div><div class="shortcut-inline">${h.spaces.slice(0,4).map(s=>`<a href="#space-${s.id}" data-view="space-${s.id}">${icon('folder',15)}${text(s.title)}</a>`).join('')}<button class="space-quick-add" data-action="add-space">${icon('plus',15)} Novo espaço</button></div></section>
-  <section class="panel overview-agenda" aria-label="Agenda de hoje">
-    <div class="agenda-heading"><h2>Agenda de hoje</h2><div class="agenda-actions">${sectionLink('routine','Abrir rotina')}</div></div>
-    <div class="agenda-track">${agenda.length?agenda.map(r=>`<label class="agenda-slot ${r.done?'is-done':''}"><span class="agenda-slot-time">${escapeHTML(r.time||'Qualquer hora')}</span><span class="agenda-slot-row"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="agenda-slot-title" title="${escapeHTML(r.title)}">${text(r.title)}</span></span><span class="agenda-slot-status"><span></span>${r.done?'Concluída':'Pendente'}</span></label>`).join(''):`<div class="agenda-empty"><span>Nenhuma atividade para hoje.</span>${button('Adicionar atividade','add-routine','plus','button outline')}</div>`}</div>
-  </section>`;
+  </div>`;
+}
+// Larguras via CSSOM e, só ao entrar na página, a entrada em sequência e a contagem do saldo.
+function decorateHoje(entering){
+  const root=main.querySelector('.hoje');
+  if(!root||!entering||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  main.classList.remove('view-enter');
+  root.classList.add('hoje-enter');
+  setTimeout(()=>root.classList.remove('hoje-enter'),1400);
+  const value=root.querySelector('[data-count]');
+  if(!value||hideBalances)return;
+  const target=Number(value.dataset.count),started=performance.now();
+  const frame=time=>{
+    if(!value.isConnected)return;
+    const t=Math.max(0,Math.min(1,(time-started)/800));
+    value.textContent=displayMoney(Math.round(target*(1-(1-t)**3)));
+    if(t<1)requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
 }
 function filteredJobs(){
   const query=state.jobSearch.trim().toLocaleLowerCase('pt-BR');
@@ -899,7 +1160,18 @@ document.addEventListener('keydown', event => {
 window.addEventListener('resize', () => closeNotifications());
 function renderMailIfVisible() {
   updateMailBadge();
+  if (state.hub) renderNav(spaceForView()?.title || labels[state.view]);
   if (state.view === 'correio' && state.hub && !editingInProgress()) render();
+  // Na tela Hoje troca só o bloco do Correio, para não redesenhar o gráfico.
+  const tile = state.view === 'overview' && state.hub && main.querySelector('.hoje-mail');
+  if (!tile) return;
+  const next = document.createElement('template');
+  next.innerHTML = hojeMail().trim();
+  const fresh = next.content.firstElementChild;
+  if (fresh.innerHTML === tile.innerHTML) return;
+  const focused = document.activeElement === tile;
+  tile.replaceWith(fresh);
+  if (focused) fresh.focus({ preventScroll: true });
 }
 let mailRequestId = 0;
 let mailAuthAttemptId = 0;
@@ -1384,15 +1656,6 @@ const formatBytes = v=>`${(Number(v||0)/1024**3).toLocaleString('pt-BR',{maximum
 const uptime = s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${h}h ${m}min`;};
 function pcView(){const p=state.pc;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
 function shortcutsView(){const links=state.hub.shortcuts;return `${pageHeading('Atalhos','Seus links mais usados, reunidos num só lugar.',button('Adicionar atalho','add-shortcut'))}<div class="shortcut-grid">${links.length?links.map(s=>`<article class="shortcut-card"><div class="shortcut-symbol">${icon('link',24)}</div><div><h2>${text(s.label)}</h2><p>${text(new URL(s.url).hostname)}</p></div><div class="shortcut-actions"><a href="${escapeHTML(s.url)}" class="button outline" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',15)}</a><button class="quiet-icon" data-action="delete-shortcut" data-id="${s.id}" aria-label="Excluir atalho ${escapeHTML(s.label)}">${icon('trash',17)}</button></div></article>`).join(''):`<div class="panel">${empty('Nenhum atalho ainda','Adicione os sites e ferramentas que usa com frequência.','add-shortcut','Criar atalho')}</div>`}</div>`;}
-function layoutColumnMarkup(column,title,description){
-  const keys=currentOverviewLayout()[column];
-  const destination=column==='main'?'lateral':'principal';
-  return `<section class="layout-column" aria-label="${title}"><div class="layout-column-title"><strong>${title}</strong><small>${description}</small></div>
-  <div class="layout-items">${keys.length?keys.map((key,index)=>`<div class="layout-item" data-layout-card="${key}"><span class="layout-grip" aria-hidden="true">::</span><span class="layout-item-name">${overviewCardLabels[key]}</span><div class="layout-controls">
-  <button type="button" data-action="move-overview-card" data-card="${key}" data-move="up" aria-label="Subir ${overviewCardLabels[key]}" title="Subir" ${index===0?'disabled':''}>↑</button>
-  <button type="button" data-action="move-overview-card" data-card="${key}" data-move="down" aria-label="Descer ${overviewCardLabels[key]}" title="Descer" ${index===keys.length-1?'disabled':''}>↓</button>
-  <button type="button" data-action="move-overview-card" data-card="${key}" data-move="switch" aria-label="Mover ${overviewCardLabels[key]} para coluna ${destination}" title="Mover para coluna ${destination}">⇄</button></div></div>`).join(''):`<p class="layout-empty">Coluna vazia. Mova um card para cá.</p>`}</div></section>`;
-}
 function settingsView(){
   const modules=state.hub.modules;
   const startup=state.startup;
@@ -1444,12 +1707,7 @@ function settingsView(){
       <div class="job-preferences-footer"><span>Os critérios são aplicados na próxima importação.</span><button type="submit" class="button primary">${icon('check',16)} Salvar preferências</button></div>
     </form>
   </section>
-  <section class="panel settings-panel layout-settings">
-    <div class="card-heading"><h2>Organizar visão geral</h2><button type="button" class="layout-reset" data-action="reset-overview-layout">Restaurar padrão</button></div>
-    <p class="panel-description">Defina a ordem e a coluna dos cards. Use as setas para subir ou descer e ⇄ para trocar de coluna. As alterações são salvas automaticamente.</p>
-    <div class="layout-editor">${layoutColumnMarkup('main','Coluna principal','Área mais larga')}${layoutColumnMarkup('aside','Coluna lateral','Resumo e informações rápidas')}</div>
-  </section>
-  <section class="panel settings-panel">${cardHeading('Módulos do Kito')}<p class="panel-description">Ative ou oculte os módulos do menu. Seus dados são preservados.</p><div class="settings-list">${Object.entries(moduleLabels).map(([key,label])=>`<label class="settings-row"><span><strong>${label}</strong><small>${({tasks:'Listas e prioridades',routine:'Hábitos e atividades diárias',finance:'Entradas, despesas e saldo mensal',pc:'Informações do computador',shortcuts:'Links frequentes'})[key]}</small></span><input type="checkbox" class="switch-input" data-action="toggle-module" data-module-name="${key}" ${modules[key]?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>`).join('')}</div></section>
+  <section class="panel settings-panel">${cardHeading('Módulos do Kito')}<p class="panel-description">Ative ou oculte os módulos do menu. Seus dados são preservados.</p><div class="settings-list">${Object.entries(moduleLabels).map(([key,label])=>`<label class="settings-row"><span><strong>${label}</strong><small>${({health:'Medidas, refeições e sono',tasks:'Listas e prioridades',routine:'Hábitos e atividades diárias',finance:'Entradas, despesas e saldo mensal',pc:'Informações do computador',shortcuts:'Links frequentes'})[key]}</small></span><input type="checkbox" class="switch-input" data-action="toggle-module" data-module-name="${key}" ${modules[key]?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>`).join('')}</div></section>
   <section class="panel settings-panel">${cardHeading('Entrevista inicial')}<p class="panel-description">Responda de novo às perguntas do primeiro uso para atualizar suas áreas, cidade, rotina e horários. Atividades que já existem não são duplicadas.</p><button type="button" class="button outline" data-action="restart-onboarding">${icon('refresh',16)} Refazer a entrevista</button></section>
   <section class="panel settings-panel settings-about">${cardHeading('Sobre o Kito')}<div class="spec-row"><span>Armazenamento</span><strong>SQLite · local</strong></div><div class="spec-row"><span>Privacidade</span><strong>Seus dados ficam neste computador</strong></div><div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div></section>`;
 }
@@ -1583,6 +1841,14 @@ function addDialog(kind, data=null){
   if(kind==='bank-item'){
     title='Adicionar conexão bancária';
     content=`<p class="bank-dialog-help">No Dashboard Pluggy, acesse sua aplicação → Demo → Itens Conectados. Copie o identificador da conexão desejada.</p>${field('itemId','itemId','xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx','text',true,'maxlength="36" autocomplete="off" spellcheck="false"')}`;
+  }
+  if(kind==='health-meal'){
+    const now=new Date().toTimeString().slice(0,5);
+    title='Registrar refeição';content=`${field('O que você comeu?','title','Ex.: Almoço, café da manhã','text',true,'maxlength="200"')}<div class="dialog-field-pair">${field('Data','day','','date',true,`value="${localDay()}" max="${localDay()}"`)}${field('Horário','time','','time',true,`value="${now}"`)}</div>`;
+  }
+  if(kind==='health-sleep'){
+    const last=state.hub.health.sleep;
+    title='Registrar sono';content=`<div class="dialog-field-pair">${field('Dormi às','bed','','time',true,`value="${last?.bed||'23:00'}"`)}${field('Acordei às','wake','','time',true,`value="${last?.wake||'07:00'}"`)}</div>${field('Dia em que acordei','day','','date',true,`value="${localDay()}" max="${localDay()}"`)}`;
   }
   if(kind==='shortcut'){title='Novo atalho';content=`${field('Nome','label','Ex.: WND Portfólio','text',true,'maxlength="200"')}${field('Endereço','url','https://...','url',true)}`;}
   if(kind==='space'){title='Criar espaço';content=`${field('Nome do espaço','title','Ex.: Projetos pessoais','text',true,'maxlength="100"')}<label class="form-field"><span>Descrição (opcional)</span><textarea name="description" rows="3" maxlength="800" placeholder="O que você quer organizar aqui?"></textarea></label>`;}
@@ -1902,32 +2168,6 @@ document.addEventListener('click',async event=>{
     await window.wndBank.clearCredentials();
     closeDialog();await load();toast('Credenciais locais excluídas.');
   });
-  if(action==='move-overview-card')return withBusy(target,async()=>{
-    const card=target.dataset.card;
-    const move=target.dataset.move;
-    const layout=structuredClone(currentOverviewLayout());
-    const from=layout.main.includes(card)?'main':'aside';
-    const index=layout[from].indexOf(card);
-    if(index<0)return;
-    if(move==='switch'){
-      layout[from].splice(index,1);
-      layout[from==='main'?'aside':'main'].push(card);
-    }else{
-      const next=index+(move==='up'?-1:1);
-      if(next<0||next>=layout[from].length)return;
-      [layout[from][index],layout[from][next]]=[layout[from][next],layout[from][index]];
-    }
-    await api('/api/preferences/overview-layout',layout);
-    await load();
-    main.querySelector(`[data-action="move-overview-card"][data-card="${card}"][data-move="${move}"]:not(:disabled)`)?.focus();
-    toast('Layout atualizado.');
-  });
-  if(action==='reset-overview-layout')return withBusy(target,async()=>{
-    await api('/api/preferences/overview-layout',defaultOverviewLayout);
-    await load();
-    main.querySelector('[data-action="reset-overview-layout"]')?.focus();
-    toast('Layout padrão restaurado.');
-  });
   if(action==='finance-month')return withBusy(target,async()=>{
     const current=localDay().slice(0,7);
     const base=state.financeMonth||current;
@@ -1973,6 +2213,16 @@ document.addEventListener('click',async event=>{
   }
   if(action==='notifications')return toggleNotifications();
   if(action.startsWith('go-')){closeDialog();closeNotifications();return navigate(action.slice(3),true,true);}
+  if(action==='health-step')return setHealthMeasure(target.dataset.key,healthMeasures()[target.dataset.key]+Number(target.dataset.step));
+  if(action==='save-health')return withBusy(target,async()=>{
+    const m=healthMeasures();
+    await api('/api/health/measures',{day:localDay(),height_cm:Math.round(m.height),weight_g:Math.round(m.weight*1000)});
+    healthDraft=null;await load({forceRender:true});toast('Medidas salvas.');
+  });
+  if(action==='remove-health-meal')return withBusy(target,async()=>{
+    if(!await confirmKito('Remover esta refeição?'))return;
+    await api(`/api/health/meals/${target.dataset.id}/delete`,{});await load();toast('Refeição removida.');
+  });
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
   if(action==='edit-space')return addDialog('space-edit');
@@ -2193,6 +2443,7 @@ document.addEventListener('change',async e=>{
   }
 });
 document.addEventListener('input',e=>{
+  if(e.target.dataset.health)setHealthMeasure(e.target.dataset.health,Number(e.target.value));
   if(e.target.id==='job-search'){state.jobSearch=e.target.value;updateJobResults();}
   if(e.target.id==='bank-search'){state.bankSearch=e.target.value;updateBankResults();}
   if(e.target.id==='mail-search'){
@@ -2261,7 +2512,7 @@ document.addEventListener('submit',async e=>{
     }
     else{
       const endpoint={task:'tasks',routine:'routines',finance:'transactions','finance-edit':`transactions/${encodeURIComponent(form.dataset.id||'')}/edit`,
-        'finance-bill':'finance/bills',budget:'finance/budgets',shortcut:'shortcuts'}[kind];
+        'finance-bill':'finance/bills','health-meal':'health/meals','health-sleep':'health/sleep',budget:'finance/budgets',shortcut:'shortcuts'}[kind];
       if(kind==='finance'||kind==='finance-edit'||kind==='finance-bill'||kind==='budget'){
         const normalized=values.amount.trim().replace(/\s|R\$/gi,'');
         const numeric=normalized.includes(',')?normalized.replace(/\./g,'').replace(',','.'):normalized;
@@ -2311,6 +2562,8 @@ setMobileMenu(false);
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1),false,true));
 state.view=labels[location.hash.slice(1)]?location.hash.slice(1):'overview';
 load().then(()=>{
+  // load() já desenhou; zera para a entrada animada não ser cortada por este segundo desenho.
+  lastRenderedView=null;
   navigate(state.view);
   // Primeira vez: entrevista inicial (public/onboarding.js).
   if(state.hub?.profile&&!state.hub.profile.onboarded)window.kitoOnboarding?.open();
@@ -2319,7 +2572,7 @@ load().then(()=>{
 }).catch(err=>{main.innerHTML=empty('Não foi possível abrir o Kito',escapeHTML(err.message));toast(err.message,'error');});
 function updatePCMetrics(){
   const p=state.pc;
-  if(!p||!['overview','pc'].includes(state.view))return;
+  if(!p||state.view!=='pc')return;
   const values={
     'overview-memory':`${p.memory_percent??'—'}`,
     'mini-cpu':p.cpu_percent==null?'—':`${p.cpu_percent}%`,
@@ -2355,7 +2608,7 @@ function updatePCMetrics(){
 }
 let pcRequestInFlight=false;
 async function refreshPCMetrics(){
-  if(pcRequestInFlight||document.hidden||!['overview','pc'].includes(state.view))return;
+  if(pcRequestInFlight||document.hidden||state.view!=='pc')return;
   pcRequestInFlight=true;
   try{state.pc=await api('/api/pc');updatePCMetrics();}catch{}finally{pcRequestInFlight=false;}
 }

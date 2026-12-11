@@ -18,7 +18,21 @@ function findPlaywright() {
   }
   throw Error('Playwright não encontrado. Instale no cache com `npx playwright --version`.');
 }
+// Os dados de exemplo do banco acompanham o mês corrente.
+const mesAtual = new Date().toLocaleDateString('sv-SE').slice(0, 7);
 const delay = ms => new Promise(r => setTimeout(r, ms));
+// Áreas do menu lateral e a primeira página de cada uma (a que o link da área abre).
+const AREAS = { hoje: 'overview', saude: 'health', trabalho: 'vagas', organizar: 'tasks', dinheiro: 'finance', mais: 'pc' };
+const PAGE_AREA = { overview: 'hoje', health: 'saude', vagas: 'trabalho', correio: 'trabalho', tasks: 'organizar', routine: 'organizar',
+  spaces: 'organizar', finance: 'dinheiro', pc: 'mais', shortcuts: 'mais', settings: 'mais' };
+// Navega como o usuário: área no trilho e, se não for a primeira página dela, a aba no topo.
+async function go(page, view) {
+  const area = PAGE_AREA[view];
+  await page.locator(`#primary-nav a.nav-link[data-group="${area}"]`).click();
+  if (AREAS[area] !== view) await page.locator(`#section-nav a.section-tab[data-view="${view}"]`).click();
+  await page.locator(`main[data-view="${view}"]`).waitFor();
+}
+const tabViews = page => page.locator('#section-nav a.section-tab').evaluateAll(links => links.map(a => a.dataset.view));
 // Resumo financeiro mínimo no formato de /api/finance/overview, derivado dos insights simulados.
 const overviewFrom = (ins, extra = {}) => ({
   month: ins.month, previousMonth: '2026-10', nextMonth: '2026-12',
@@ -34,7 +48,6 @@ const overviewFrom = (ins, extra = {}) => ({
 
 async function main() {
   const { chromium } = findPlaywright();
-  assert.ok(existsSync(edge), 'Microsoft Edge não encontrado no caminho padrão');
   const dir = mkdtempSync(join(tmpdir(), 'wnd-central-ui-'));
   const port = await new Promise((resolvePort, reject) => {
     const sock = createServer(); sock.once('error', reject);
@@ -59,7 +72,7 @@ async function main() {
       await delay(150);
     }
     assert.ok(ready, 'Servidor indisponível: ' + logs);
-    browser = await chromium.launch({ headless: true, executablePath: edge, args: ['--no-first-run'] });
+    browser = await chromium.launch({ headless: true, executablePath: require('node:fs').existsSync(edge) ? edge : undefined, args: ['--no-first-run'] });
     const desktop = await browser.newContext({ extraHTTPHeaders: { 'x-kito-session': session }, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
     const page = await desktop.newPage();
     const errors = [];
@@ -96,7 +109,22 @@ async function main() {
     await page.reload();
     await page.locator('.dashboard-intro').waitFor();
     assert.equal(await page.locator('#onboarding').count(), 0, 'Entrevista não reaparece após concluída');
-    await page.locator('a[data-view="settings"]').first().click();
+
+    // Menu em cinco áreas, com as páginas de cada uma em abas no topo.
+    assert.deepEqual(await page.locator('#primary-nav a.nav-link').evaluateAll(links => links.map(a => [a.dataset.group, a.dataset.view])),
+      Object.entries(AREAS));
+    assert.equal(await page.locator('#section-nav').isHidden(), true, 'Hoje tem uma só página, sem abas');
+    for (const [area, views] of [['trabalho', ['vagas', 'correio']], ['organizar', ['tasks', 'routine', 'spaces']],
+      ['mais', ['pc', 'shortcuts', 'settings']]]) {
+      await go(page, AREAS[area]);
+      assert.deepEqual(await tabViews(page), views, `Abas da área ${area}`);
+      assert.equal(await page.locator(`#primary-nav a[data-group="${area}"]`).getAttribute('aria-current'), 'true');
+      assert.equal(await page.locator('#section-nav a[aria-current="page"]').getAttribute('data-view'), AREAS[area]);
+    }
+    await go(page, 'finance');
+    assert.equal(await page.locator('#section-nav').isHidden(), true, 'Dinheiro tem uma só página, sem abas');
+    assert.equal(await page.locator('#primary-nav a[data-group="dinheiro"]').getAttribute('aria-current'), 'page');
+    await page.locator('a.user-panel').click();
     const cssVar = name => page.locator('html').evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name);
     await page.locator('[data-action="set-theme"][data-theme="dark"]').click();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
@@ -118,6 +146,9 @@ async function main() {
     await page.locator('.dashboard-intro').waitFor();
     assert.equal(await page.locator('.review-panel [data-action="add-job"]').count(), 1,
       'Uma instalação vazia deve permitir adicionar vaga pelo painel inicial');
+    for (const block of ['.hoje-money', '.hoje-next', '.hoje-jobs', '.hoje-mail']) {
+      assert.equal(await page.locator(block).isVisible(), true, `Tela Hoje deve mostrar ${block}`);
+    }
 
     // Uma instalação vazia permite cadastrar uma vaga, rejeitar e excluir sem importador externo.
     await page.locator('a[data-view="vagas"]').first().click();
@@ -161,9 +192,9 @@ async function main() {
     let syncCalls = 0;
     const autoBank = {
       configured: true,
-      items: [{ id: 'auto-item', institution: 'Banco simulado', last_synced_at: '2026-11-16T12:00:00.000Z' }],
+      items: [{ id: 'auto-item', institution: 'Banco simulado', last_synced_at: '2026-01-16T12:00:00.000Z' }],
       accounts: [], transactions: [],
-      insights: { month: '2026-11', incomeCents: 14000, expenseCents: 4000, netCents: 10000,
+      insights: { month: `${mesAtual}`, incomeCents: 14000, expenseCents: 4000, netCents: 10000,
         importedThisMonth: 2, estimatedDueCents: 0, categories: [], recurring: [] }
     };
     await autoPage.route('**/api/banking**', route => {
@@ -223,14 +254,14 @@ async function main() {
     const mockBanking = {
       configured:true,
       balanceCents:5000,
-      items:[{id:'mock-item',institution:'Instituição teste',last_synced_at:'2026-11-17T12:00:00.000Z'}],
+      items:[{id:'mock-item',institution:'Instituição teste',last_synced_at:`${mesAtual}-17T12:00:00.000Z`}],
       accounts:[{id:'mock-card',name:'Cartão teste',currency:'BRL',type:'CREDIT',balance_cents:1200}],
-      insights:{month:'2026-11',incomeCents:20000,expenseCents:7500,netCents:12500,estimatedDueCents:3990,importedThisMonth:3,categories:[{name:'Alimentação',amountCents:7500}],recurring:[{merchant:'Netflix',category:'Entretenimento',accountName:'Cartão teste',occurrences:3,paidThisMonth:false,nextDue:'2026-11-23',estimatedCents:3990}]},
-      bills:{bills:[{id:10,description:'Internet teste',category:'Moradia',due_on:'2026-11-25',amount_cents:9900,paid:false}],owedCents:9900,paidCents:0},
+      insights:{month:`${mesAtual}`,incomeCents:20000,expenseCents:7500,netCents:12500,estimatedDueCents:3990,importedThisMonth:3,categories:[{name:'Alimentação',amountCents:7500}],recurring:[{merchant:'Netflix',category:'Entretenimento',accountName:'Cartão teste',occurrences:3,paidThisMonth:false,nextDue:`${mesAtual}-23`,estimatedCents:3990}]},
+      bills:{bills:[{id:10,description:'Internet teste',category:'Moradia',due_on:`${mesAtual}-25`,amount_cents:9900,paid:false}],owedCents:9900,paidCents:0},
       transactions:[
-        {id:'purchase',description:'Compra teste',institution:'Instituição teste',account_name:'Cartão teste',account_type:'CREDIT',amount_cents:5000,currency:'BRL',occurred_on:'2026-11-17'},
-        {id:'payment',description:'Pagamento teste',institution:'Instituição teste',account_name:'Cartão teste',account_type:'CREDIT',amount_cents:-2000,currency:'BRL',occurred_on:'2026-11-17'},
-        {id:'bank-debit',description:'Débito teste',institution:'Instituição teste',account_name:'Conta corrente',account_type:'BANK',category_label:'Alimentação',amount_cents:-750,currency:'BRL',occurred_on:'2026-11-17'}
+        {id:'purchase',description:'Compra teste',institution:'Instituição teste',account_name:'Cartão teste',account_type:'CREDIT',amount_cents:5000,currency:'BRL',occurred_on:`${mesAtual}-17`},
+        {id:'payment',description:'Pagamento teste',institution:'Instituição teste',account_name:'Cartão teste',account_type:'CREDIT',amount_cents:-2000,currency:'BRL',occurred_on:`${mesAtual}-17`},
+        {id:'bank-debit',description:'Débito teste',institution:'Instituição teste',account_name:'Conta corrente',account_type:'BANK',category_label:'Alimentação',amount_cents:-750,currency:'BRL',occurred_on:`${mesAtual}-17`}
       ]
     };
     await page.route('**/api/banking**', route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(mockBanking)}));
@@ -278,8 +309,9 @@ async function main() {
     assert.equal(await page.locator('#bank-result-count').innerText(),'1 de 1 movimentação');
     await page.locator('[data-action="bank-direction"][data-direction="all"]').click();
     await page.locator('a[data-view="overview"]').first().click();
-    assert.match(await page.locator('.finance-panel .finance-balance').innerText(),/125,00/);
-    assert.match(await page.locator('.amount-stat').innerText(),/125,00/);
+    await page.locator('.finance-panel .finance-balance', {hasText:/125,00/}).waitFor();
+    assert.match(await page.locator('.hoje-stats > div').filter({hasText:'Entrou'}).innerText(),/200,00/);
+    assert.match(await page.locator('.hoje-stats > div').filter({hasText:'Saiu'}).innerText(),/75,00/);
     assert.match(await page.locator('.finance-source').innerText(),/Bancos/);
     mockBanking.insights.netCents=9000;
     mockBanking.insights.incomeCents=16500;
@@ -314,42 +346,33 @@ async function main() {
     // Atualizações de métricas alteram somente valores e medidores, preservando DOM e foco.
     const pcSample = {cpu_percent:37,memory_percent:50,memory_used:12*1024**3,memory_total:24*1024**3,uptime:3660,updated_at:'2026-11-17T12:00:00.000Z'};
     await page.route('**/api/pc',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(pcSample)}));
-    const overviewLive=await page.evaluate(async()=>{
-      const original=document.querySelector('#main-content').firstElementChild;
-      const button=document.querySelector('[data-action="add-task"]');
-      button.focus();
-      await refreshPCMetrics();
-      return {
-        sameRoot:document.querySelector('#main-content').firstElementChild===original,
-        focusPreserved:document.activeElement===button,
-        cpu:document.querySelector('[data-pc-value="mini-cpu"]').textContent,
-        memory:document.querySelector('[data-pc-value="overview-memory"]').textContent,
-        cpuMeter:document.querySelector('[data-pc-meter="mini-cpu"]').value,
-        memoryMeter:document.querySelector('[data-pc-meter="mini-memory"]').value
-      };
-    });
-    assert.deepEqual(overviewLive,{sameRoot:true,focusPreserved:true,cpu:'37%',memory:'50%',cpuMeter:37,memoryMeter:50});
-    await page.locator('a[data-view="pc"]').first().click();
+    await go(page, 'pc');
     const pcLive=await page.evaluate(async()=>{
       const original=document.querySelector('.pc-stats');
+      const button=document.querySelector('main [data-action="refresh"]');
+      button.focus();
       state.pc={...state.pc,cpu_percent:1,memory_percent:2};
       await refreshPCMetrics();
       return {
         sameRoot:document.querySelector('.pc-stats')===original,
+        focusPreserved:document.activeElement===button,
         cpu:document.querySelector('[data-pc-value="detail-cpu"]').textContent,
         memory:document.querySelector('[data-pc-value="detail-memory"]').textContent,
         uptime:document.querySelector('[data-pc-value="detail-uptime"]').textContent,
         used:document.querySelector('[data-pc-value="detail-ram-usage"]').textContent,
         meter:document.querySelector('[data-pc-meter="detail-cpu"]').value,
+        memoryMeter:document.querySelector('[data-pc-meter="detail-memory"]').value,
         updated:document.querySelector('[data-pc-value="detail-updated"]').textContent
       };
     });
     assert.equal(pcLive.sameRoot,true);
+    assert.equal(pcLive.focusPreserved,true);
     assert.equal(pcLive.cpu,'37%');
     assert.equal(pcLive.memory,'50%');
     assert.equal(pcLive.uptime,'1h 1min');
     assert.equal(pcLive.used,'12 GB de 24 GB');
     assert.equal(pcLive.meter,37);
+    assert.equal(pcLive.memoryMeter,50);
     assert.ok(pcLive.updated.includes('17 de nov'),pcLive.updated);
     await page.unroute('**/api/pc');
     await page.locator('a[data-view="overview"]').first().click();
@@ -395,7 +418,7 @@ async function main() {
     await page.locator('.dashboard-intro').waitFor();
 
     // Espaço e seus três blocos: nota, checklist e link.
-    await page.locator('a[data-view="spaces"]').first().click();
+    await go(page, 'spaces');
     await page.locator('[data-action="add-space"]').first().click();
     await page.locator('form[data-form="space"] input[name="title"]').fill('Meus projetos');
     await page.locator('form[data-form="space"] textarea[name="description"]').fill('Referências e ideias');
@@ -404,6 +427,9 @@ async function main() {
     assert.match(await page.locator('.page-heading h1').innerText(), /Meus projetos/);
     const spaceId = Number(new URL(page.url()).hash.replace('#space-', ''));
     assert.ok(spaceId > 0);
+    assert.equal(await page.locator(`#section-nav a.section-tab[data-view="space-${spaceId}"]`).getAttribute('aria-current'), 'page',
+      'Espaço criado vira uma aba de Organizar');
+    assert.equal(await page.locator('#primary-nav a[data-group="organizar"]').getAttribute('aria-current'), 'true');
     await page.keyboard.press('Control+k');
     await page.locator('#command-input').fill('PROJETOS');
     assert.equal(await page.locator('.command-option').count(),1);
@@ -440,7 +466,7 @@ async function main() {
     await page.locator('form[data-form="task"] input[name="title"]').fill('Finalizar motion');
     await page.locator('form[data-form="task"] button[type=submit]').click();
     await page.getByText('Finalizar motion').waitFor();
-    await page.locator('a[data-view="routine"]').first().click();
+    await go(page, 'routine');
     await page.locator('[data-action="add-routine"]').first().click();
     await page.locator('form[data-form="routine"] input[name="title"]').fill('Caminhar');
     await page.locator('form[data-form="routine"] button[type=submit]').click();
@@ -451,30 +477,19 @@ async function main() {
     await page.locator('form[data-form="finance"] input[name="amount"]').fill('49,90');
     await page.locator('form[data-form="finance"] button[type=submit]').click();
     await page.locator('.finance-movements').getByText('Assinatura software').waitFor();
-    await page.locator('a[data-view="shortcuts"]').first().click();
+    await go(page, 'shortcuts');
     await page.locator('[data-action="add-shortcut"]').first().click();
     await page.locator('form[data-form="shortcut"] input[name="label"]').fill('Meu portfólio');
     await page.locator('form[data-form="shortcut"] input[name="url"]').fill('https://wnd.net.br');
     await page.locator('form[data-form="shortcut"] button[type=submit]').click();
     await page.getByText('Meu portfólio').waitFor();
 
-    // Editor de layout: mudar coluna, ordem, persistir após reload e restaurar.
-    await page.locator('a[data-view="settings"]').first().click();
-    await page.locator('[data-layout-card="routine"] [data-move="switch"]').click();
-    await page.waitForFunction(() => [...document.querySelectorAll('.layout-column:first-child .layout-item')].some(e => e.dataset.layoutCard === 'routine'));
-    await page.locator('[data-layout-card="routine"] [data-move="up"]').click();
-    await page.waitForFunction(() => document.querySelector('.layout-column:first-child .layout-item:nth-child(2)')?.dataset.layoutCard === 'routine');
-    await page.locator('a[data-view="overview"]').first().click();
-    assert.deepEqual(await page.locator('.dashboard-main > section').evaluateAll(es => es.map(e => e.classList[1])),['review-panel','routine-panel','tasks-panel']);
-    await page.reload();
-    await page.locator('.dashboard-intro').waitFor();
-    assert.deepEqual(await page.locator('.dashboard-main > section').evaluateAll(es => es.map(e => e.classList[1])),['review-panel','routine-panel','tasks-panel']);
-    await page.locator('a[data-view="settings"]').first().click();
+    await go(page, 'settings');
+    assert.equal(await page.locator('.layout-editor, [data-action="move-overview-card"], [data-action="reset-overview-layout"]').count(), 0,
+      'Configurações não têm mais editor de disposição');
     await page.screenshot({path:join(root,'dashboard-settings.png'),fullPage:true,animations:'disabled'});
-    await page.locator('[data-action="reset-overview-layout"]').click();
-    await page.waitForFunction(() => document.querySelector('.layout-column:first-child .layout-item:last-child')?.dataset.layoutCard === 'tasks');
-    await page.locator('a[data-view="overview"]').first().click();
-    assert.deepEqual(await page.locator('.dashboard-aside > section').evaluateAll(es => es.map(e => e.classList[1])),['routine-panel','finance-panel','pc-panel']);
+    await go(page, 'overview');
+    await page.locator('.hoje-money').waitFor();
     await page.screenshot({path:join(root,'dashboard-desktop.png'),fullPage:true,animations:'disabled'});
     const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(desktopOverflow,false,'Dashboard transborda horizontalmente em desktop');
@@ -484,25 +499,30 @@ async function main() {
     await mobilePage.goto(base);
     await mobilePage.locator('.dashboard-intro').waitFor();
     const responsive = await mobilePage.evaluate(() => {
-      const stats = document.querySelector('.overview-stats');
-      const metrics = document.querySelector('.pc-mini');
-      const cpu = metrics.children[0].getBoundingClientRect();
-      const cpuMeter = metrics.children[1].getBoundingClientRect();
-      const memory = metrics.children[2].getBoundingClientRect();
+      const grid = document.querySelector('.hoje-grid');
+      const boxes = [...grid.children].map(el => el.getBoundingClientRect()).sort((a, b) => a.top - b.top);
       return {
-        statsDisplay: getComputedStyle(stats).display,
-        statsColumns: getComputedStyle(stats).gridTemplateColumns.split(' ').length,
-        cpuMeterBelowLabel: cpuMeter.top >= cpu.bottom,
-        memoryBelowCpuMeter: memory.top >= cpuMeter.bottom
+        columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        panels: boxes.length,
+        stacked: boxes.every((box, i) => !i || box.top >= boxes[i - 1].bottom)
       };
     });
-    assert.equal(responsive.statsDisplay, 'grid', 'Resumo mobile precisa usar grade');
-    assert.equal(responsive.statsColumns, 2, 'Resumo mobile precisa ter duas colunas');
-    assert.ok(responsive.cpuMeterBelowLabel && responsive.memoryBelowCpuMeter,
-      'Medidores do PC não podem sobrepor seus rótulos');
+    assert.deepEqual(responsive, {columns:1, panels:7, stacked:true}, 'Hoje no mobile precisa empilhar os blocos sem sobrepor');
     await mobilePage.screenshot({path:join(root,'dashboard-mobile.png'),fullPage:true,animations:'disabled'});
     const mobileOverflow = await mobilePage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(mobileOverflow,false,'Dashboard transborda horizontalmente em mobile');
+    await mobilePage.locator('#mobile-menu').click();
+    await mobilePage.locator('#primary-nav a[data-group="mais"]').click();
+    await mobilePage.locator('.pc-stats').waitFor();
+    const mobilePc = await mobilePage.evaluate(() => ({
+      columns: getComputedStyle(document.querySelector('.pc-stats')).gridTemplateColumns.split(' ').length,
+      noOverlap: [...document.querySelectorAll('.pc-stat')].every(card => {
+        const box = selector => card.querySelector(selector).getBoundingClientRect();
+        return box('[data-pc-value], .pc-uptime').bottom <= box('progress').top;
+      }),
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1
+    }));
+    assert.deepEqual(mobilePc, {columns:2, noOverlap:true, overflow:false}, 'Meu PC no mobile: duas colunas, medidores sem sobrepor');
     await mobilePage.locator('#command-search').click();
     await mobilePage.locator('#command-input').fill('tarefas');
     await mobilePage.locator('#command-input').press('Enter');
@@ -527,19 +547,21 @@ async function main() {
     assert.equal(await mobilePage.locator('#mobile-menu').getAttribute('aria-expanded'),'false','Backdrop deve fechar o menu');
     assert.equal(await mobilePage.evaluate(()=>document.activeElement?.id),'mobile-menu','Backdrop restaura o foco');
     await mobilePage.locator('#mobile-menu').click();
-    await mobilePage.locator('a[data-view="spaces"]').first().click();
+    await mobilePage.locator('#primary-nav a[data-group="organizar"]').click();
     assert.equal(await mobilePage.locator('#mobile-menu').getAttribute('aria-expanded'),'false','Navegar deve fechar o menu');
     assert.equal(await mobilePage.evaluate(()=>document.activeElement?.id),'main-content','Navegar deve focar o conteúdo');
+    await mobilePage.locator('#section-nav a.section-tab[data-view="spaces"]').click();
+    await mobilePage.locator('main[data-view="spaces"]').waitFor();
     await mobilePage.locator('.space-card').filter({hasText:'Meus projetos'}).click();
     await mobilePage.locator('.space-block').filter({hasText:'Meu site'}).waitFor();
     assert.equal(await mobilePage.locator('.space-block').count(),2);
     const spaceOverflow = await mobilePage.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     assert.equal(spaceOverflow,false,'Espaços transbordam horizontalmente em mobile');
     await mobilePage.locator('#mobile-menu').click();
-    await mobilePage.locator('a[data-view="settings"]').first().click();
-    await mobilePage.locator('.layout-editor').waitFor();
+    await mobilePage.locator('a.user-panel').click();
+    await mobilePage.locator('main[data-view="settings"]').waitFor();
     const settingsOverflow=await mobilePage.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
-    assert.equal(settingsOverflow,false,'Editor de layout transborda horizontalmente em mobile');
+    assert.equal(settingsOverflow,false,'Configurações transbordam horizontalmente em mobile');
     await mobilePage.locator('#mobile-menu').click();
     await mobilePage.setViewportSize({width:900,height:844});
     await mobilePage.waitForFunction(() => document.querySelector('#mobile-menu')?.getAttribute('aria-expanded') === 'false', null, {timeout:3000});
@@ -553,7 +575,7 @@ async function main() {
     assert.deepEqual(errors, [], 'Erros de console/browser');
     await mobile.close();
     await desktop.close();
-    console.log('PASSOU: desktop/mobile, sem overflow ou erros JS; CRUD e personalização de cards com persistência e reset.');
+    console.log('PASSOU: desktop/mobile, sem overflow ou erros JS; CRUD, menu por áreas e abas.');
   } finally {
     if (browser) await browser.close();
     if (server.exitCode === null) { server.kill(); await Promise.race([new Promise(r => server.once('exit', r)), delay(3000)]); }

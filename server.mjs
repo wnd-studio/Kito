@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath, markApplied, setStage, recordFollowUp, snoozeFollowUp, followUpDueAt, funnelStats } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory } from './hub.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { searchJobs } from './job-search.mjs';
@@ -130,7 +130,8 @@ const assets = new Map([
   ['/professional.css',['professional.css','text/css; charset=utf-8']],
   ['/kito.css',['kito.css','text/css; charset=utf-8']],
   ['/app.js',['app.js','text/javascript; charset=utf-8']],
-  ['/onboarding.js',['onboarding.js','text/javascript; charset=utf-8']]
+  ['/onboarding.js',['onboarding.js','text/javascript; charset=utf-8']],
+  ['/mascot.js',['mascot.js','text/javascript; charset=utf-8']]
 ]);
 function json(res,code,body) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
@@ -308,6 +309,11 @@ const server=http.createServer(async(req,res)=>{
       if(bankRefresh)return json(res,200,{ok:true,...await refreshBankItem(bankRefresh[1])});
       const bankRemoval=url.pathname.match(/^\/api\/banking\/items\/([a-f0-9-]+)\/remove$/);
       if(bankRemoval)return json(res,200,{ok:true,...removeBankItem(bankRemoval[1])});
+      if(url.pathname==='/api/health/measures')return json(res,200,setHealthMeasures(data));
+      if(url.pathname==='/api/health/meals')return json(res,200,{ok:true,...addHealthMeal(data)});
+      const mealRemoval=url.pathname.match(/^\/api\/health\/meals\/(\d+)\/delete$/);
+      if(mealRemoval)return json(res,200,deleteHealthMeal(mealRemoval[1]));
+      if(url.pathname==='/api/health/sleep')return json(res,200,setHealthSleep(data));
       if(url.pathname==='/api/shortcuts')return json(res,200,{ok:true,...addShortcut(data)});
       if(url.pathname==='/api/spaces')return json(res,200,{ok:true,...addSpace(data)});
       if(url.pathname==='/api/preferences/modules')return json(res,200,{ok:true,modules:setModules(data)});

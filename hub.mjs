@@ -74,6 +74,11 @@ CREATE TABLE IF NOT EXISTS finance_budgets (
   category TEXT PRIMARY KEY, limit_cents INTEGER NOT NULL CHECK(limit_cents > 0), updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_hub_transactions_date ON hub_transactions(occurred_on DESC, id DESC);
+CREATE TABLE IF NOT EXISTS hub_health_weights (day TEXT PRIMARY KEY, grams INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hub_health_meals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, time TEXT NOT NULL, title TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hub_health_sleep (day TEXT PRIMARY KEY, bed TEXT NOT NULL, wake TEXT NOT NULL);
 `);
 db.exec('PRAGMA foreign_keys=ON');
 if (!db.prepare('PRAGMA table_info(bank_items)').all().some(column => column.name === 'source_updated_at')) {
@@ -269,9 +274,11 @@ export function getHub(day) {
   const monthly=day.slice(0,7);
   const sums=db.prepare('SELECT type,COALESCE(SUM(amount_cents),0) AS amount FROM hub_transactions WHERE occurred_on LIKE ? GROUP BY type').all(`${monthly}%`);
   const income=sums.find(x=>x.type==='income')?.amount||0, expense=sums.find(x=>x.type==='expense')?.amount||0;
-  const modules=JSON.parse(db.prepare("SELECT value FROM hub_preferences WHERE key='modules'").get()?.value||'{"finance":true,"routine":true,"tasks":true,"pc":true,"shortcuts":true}');
+  // Preferência salva antes de um módulo novo existir não o desliga.
+  const modules={finance:true,routine:true,tasks:true,pc:true,shortcuts:true,health:true,...readPreference('modules',{})};
+  const health=getHealth(day);
   const automation={...getAutomation(),last_search:getAutomationState().last_search||null};
-  return {tasks,routines,transactions,shortcuts,spaces,modules,job_preferences:getJobPreferences(),automation,profile:getProfile(),overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
+  return {tasks,routines,transactions,shortcuts,spaces,modules,health,job_preferences:getJobPreferences(),automation,profile:getProfile(),overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
 }
 
 export function addSpace(d){
@@ -567,8 +574,43 @@ export function addShortcut(d){
 }
 export function deleteShortcut(id){changes('DELETE FROM hub_shortcuts WHERE id=?',idNum(id));return {ok:true};}
 
+// ── Saúde ── medidas, refeições e sono; ficam só neste computador.
+const realDay=value=>validDate(value)&&value<=new Date(Date.now()+86400000).toISOString().slice(0,10);
+function healthDay(value){if(!realDay(value))throw Error('Data inválida.');return value;}
+function healthTime(value){if(!TIME.test(String(value||'')))throw Error('Horário inválido.');return value;}
+
+export function getHealth(day){
+  return {
+    height_cm:readPreference('health_height_cm',null),
+    weights:db.prepare('SELECT day,grams FROM hub_health_weights ORDER BY day DESC LIMIT 60').all().reverse(),
+    meals:db.prepare('SELECT id,day,time,title FROM hub_health_meals WHERE day=? ORDER BY time,id').all(day),
+    sleep:db.prepare('SELECT day,bed,wake FROM hub_health_sleep ORDER BY day DESC LIMIT 1').get()||null,
+    nights:db.prepare('SELECT day,bed,wake FROM hub_health_sleep WHERE day<=? AND day>date(?,\'-7 day\') ORDER BY day').all(day,day)
+  };
+}
+export function setHealthMeasures(d){
+  const day=healthDay(d?.day), height=Number(d.height_cm), grams=Number(d.weight_g);
+  if(!Number.isInteger(height)||height<100||height>250)throw Error('Informe uma altura entre 100 e 250 cm.');
+  if(!Number.isInteger(grams)||grams<30000||grams>300000)throw Error('Informe um peso entre 30 e 300 kg.');
+  writePreference('health_height_cm',height);
+  db.prepare('INSERT INTO hub_health_weights(day,grams) VALUES(?,?) ON CONFLICT(day) DO UPDATE SET grams=excluded.grams').run(day,grams);
+  return {ok:true};
+}
+export function addHealthMeal(d){
+  const day=healthDay(d?.day), time=healthTime(d.time), title=requireText(d.title,'Refeição');
+  return {id:Number(db.prepare('INSERT INTO hub_health_meals(day,time,title) VALUES(?,?,?)').run(day,time,title).lastInsertRowid)};
+}
+export function deleteHealthMeal(id){changes('DELETE FROM hub_health_meals WHERE id=?',idNum(id));return {ok:true};}
+// O dia é o de acordar: dormir às 23:00 e acordar às 06:30 é uma noite só.
+export function setHealthSleep(d){
+  const day=healthDay(d?.day), bed=healthTime(d.bed), wake=healthTime(d.wake);
+  if(bed===wake)throw Error('Os horários de dormir e acordar são iguais.');
+  db.prepare('INSERT INTO hub_health_sleep(day,bed,wake) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET bed=excluded.bed,wake=excluded.wake').run(day,bed,wake);
+  return {ok:true};
+}
+
 export function setModules(d){
-  const allowed=['finance','routine','tasks','pc','shortcuts'];
+  const allowed=['finance','routine','tasks','pc','shortcuts','health'];
   if(!d || typeof d!=='object'||Array.isArray(d))throw Error('Preferências inválidas.');
   const next=Object.fromEntries(allowed.map(k=>[k,d[k]!==false]));
   db.prepare("INSERT INTO hub_preferences(key,value) VALUES('modules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(next));return next;

@@ -43,7 +43,7 @@ Forma: raios `--r-xs 5` · `--r-sm 7` (botões, campos) · `--r-md 10` · `--r-l
 
 ## Medidas e layout
 
-- Barra lateral de 244 px translúcida, itens de 32 px com ícone em bloco de 22 px. Barra de ferramentas de 52 px com título da página, data, busca (Ctrl K), avisos e atualizar. Controles de janela do Windows à direita no app desktop.
+- Trilho lateral de 96 px com seis áreas (Hoje, Saúde, Trabalho, Organizar, Dinheiro, Mais), ícone de 22 px sobre o rótulo. Barra de ferramentas de 52 px com as abas da área (ou o título da página), data, busca (Ctrl K), avisos e atualizar. Controles de janela do Windows à direita no app desktop.
 - Conteúdo com largura máxima de 1180 px e margem de 32 px (16 px no celular).
 - Painéis agrupados: fundo `--surface`, raio de 14 px e linhas internas separadas por fios de 0,5 px que começam após o ícone.
 - Abaixo de 1040 px o Hoje empilha as colunas. Abaixo de 740 px a barra lateral vira gaveta, os diálogos viram sheets que sobem da borda inferior e os grids ficam em duas colunas.

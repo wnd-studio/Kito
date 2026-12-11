@@ -22,7 +22,6 @@ const delay = ms => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
 
 async function main() {
   const { chromium } = findPlaywright();
-  assert.ok(existsSync(edge), 'Microsoft Edge não encontrado');
   const folder = mkdtempSync(join(tmpdir(), 'wnd-central-mail-ui-'));
   const port = await new Promise((resolvePort, reject) => {
     const socket = createServer();
@@ -57,7 +56,7 @@ async function main() {
     }
     assert.ok(ready, `Servidor indisponível: ${logs}`);
 
-    browser = await chromium.launch({ headless: true, executablePath: edge, args: ['--no-first-run'] });
+    browser = await chromium.launch({ headless: true, executablePath: require('node:fs').existsSync(edge) ? edge : undefined, args: ['--no-first-run'] });
     const context = await browser.newContext({ extraHTTPHeaders: { 'x-kito-session': session }, viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const browserErrors = [];
@@ -150,11 +149,16 @@ async function main() {
     });
 
     await page.goto(base);
+
+    // Num banco novo a entrevista inicial cobre a tela.
+    await page.getByRole('button', { name: 'Pular por agora' }).click();
     await page.locator('.dashboard-intro').waitFor();
+    await page.locator('a[data-view="vagas"]').first().click();
     await page.locator('a[data-view="correio"]').first().click();
     await page.locator('.mail-setup').waitFor();
 
-    const desktopMailLayout = await page.locator('.mail-summary').evaluate(element => {
+    const desktopMailLayout = await page.evaluate(() => {
+      const element = document.querySelector('.mail-summary');
       const summary = getComputedStyle(element);
       const firstMetric = getComputedStyle(element.firstElementChild);
       const setup = getComputedStyle(document.querySelector('.mail-setup'));
@@ -162,6 +166,7 @@ async function main() {
         display: summary.display,
         columns: summary.gridTemplateColumns,
         metricDisplay: firstMetric.display,
+        metricDirection: firstMetric.flexDirection,
         metricPadding: firstMetric.paddingTop,
         setupPadding: setup.paddingTop
       };
@@ -169,7 +174,8 @@ async function main() {
     assert.equal(desktopMailLayout.display, 'grid', 'Resumo do Correio deve usar grade no desktop');
     assert.ok(desktopMailLayout.columns.split(' ').length >= 3,
       'Resumo do Correio deve separar os três indicadores no desktop');
-    assert.equal(desktopMailLayout.metricDisplay, 'grid', 'Cada indicador deve organizar seus textos em linhas');
+    assert.ok(desktopMailLayout.metricDisplay === 'grid' || desktopMailLayout.metricDirection === 'column',
+      'Cada indicador deve organizar seus textos em linhas');
     assert.ok(parseFloat(desktopMailLayout.metricPadding) >= 14, 'Indicadores devem ter espaçamento interno');
     assert.ok(parseFloat(desktopMailLayout.setupPadding) >= 20, 'Cartão OAuth deve ter espaçamento interno');
     assert.equal(await page.locator('input[name="clientSecret"]').getAttribute('type'), 'password',
@@ -184,7 +190,7 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileMailColumns = await page.locator('.mail-summary').evaluate(element =>
       getComputedStyle(element).gridTemplateColumns.split(' ').length);
-    assert.equal(mobileMailColumns, 1, 'Resumo do Correio deve ocupar uma coluna em telas estreitas');
+    assert.equal(mobileMailColumns, 2, 'Em telas estreitas o resumo do Correio usa duas colunas, com o e-mail em largura total');
     await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.locator('[data-action="mail-connect"]').click();
@@ -202,6 +208,7 @@ async function main() {
     assert.equal(syncCalls, 1, 'Conexão bem-sucedida deve iniciar a sincronização');
 
     await page.locator('[data-action="mail-disconnect"]').click();
+    await page.locator('.kito-confirm [data-confirm="accept"]').click();
     await page.locator('.mail-setup').waitFor();
 
     connectMode = 'late';

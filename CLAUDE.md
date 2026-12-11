@@ -24,7 +24,7 @@ job-preferences.mjs   Preferências de vagas (defaults e validação)
 application-prep.mjs  Gera apresentação padrão e assunto
 daily-import.mjs      Importa JSON/NDJSON de busca externa (automação Codex)
 cli.mjs               Comandos de linha para a fila de vagas (list, claim, submitted, ...)
-public/               Interface web: index.html + app.js (monolítico, ~2100 linhas) + onboarding.js (entrevista inicial) + CSS (kito.css é a camada carregada)
+public/               Interface web: index.html + app.js (monolítico, ~2100 linhas) + onboarding.js (entrevista inicial) + mascot.js (Kito 3D da Saúde) + CSS (kito.css é a camada carregada)
 mobile/               App Capacitor (Vite). src/main.js (UI) e src/model.js (modelo + backup v1). Dados no aparelho, sem ligação com o SQLite do desktop
 tests/                node:test (npm test). browser-smoke.cjs e desktop-window-smoke.cjs exigem Edge/Playwright
 docs/GUIA.md          Guia de uso e desenvolvimento
