@@ -1752,10 +1752,14 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 .ka-bob { transform-origin: 50% 100%; }
 .ka-body { transform-box: fill-box; transform-origin: 50% 100%; }
 .ka-shape { fill: #d6ff44; }
-.ka-eye, .ka-mouth { fill: #141615; transform-box: fill-box; transform-origin: 50% 50%; transition: transform 90ms ease-out; }
+.ka-eye { fill: #141615; transform-box: fill-box; transform-origin: 50% 50%; }
+.ka-eyes { transform-box: fill-box; }
+.ka-marks { position: absolute; left: 0; right: 0; top: 0; height: 0; pointer-events: none; }
+.ka-marks i { position: absolute; bottom: 0; font: 900 20px/1 var(--font, system-ui), system-ui, sans-serif; font-style: normal; color: #141615; -webkit-text-stroke: 3px #d6ff44; paint-order: stroke fill; opacity: 0; }
+:root[data-theme="dark"] .ka-marks i { color: #d6ff44; -webkit-text-stroke: 0; }
 .ka-shadow { fill: rgba(0, 0, 0, .22); transform-box: fill-box; transform-origin: 50% 50%; }
 :root[data-theme="dark"] .ka-shadow { fill: rgba(0, 0, 0, .45); }
-.assistant-stage { position: relative; height: 82px; margin-bottom: -4px; display: flex; align-items: flex-end; }
+.assistant-stage { position: relative; height: 100px; margin-bottom: -4px; display: flex; align-items: flex-end; }
 
 #kito-splash { position: absolute; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 18px; background: var(--bg); }
 #kito-splash .ks-stage { width: 168px; }
@@ -1767,4 +1771,4 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 @keyframes ks-dot { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
 #kito-splash.is-leaving .ks-text { opacity: 0; transition: opacity 180ms; }
 .main-column { position: relative; }
-@media (prefers-reduced-motion: reduce) { .ks-dots i { animation: none; } .ka-eye, .ka-mouth { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ks-dots i { animation: none; } }

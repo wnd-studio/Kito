@@ -57,7 +57,9 @@ export function localAnswer(question, overview) {
 const SYSTEM = `Você é o assistente de finanças do Kito. Responda em português do Brasil, em texto simples (sem Markdown, sem tabelas), com no máximo 120 palavras.
 Use somente os números do resumo. Nunca invente valores. Você não sabe a Selic, o CDI, cotações nem notícias de hoje: se precisar, diga para a pessoa conferir.
 Quando perguntarem sobre um investimento ou uma compra, dê sua opinião considerando se há sobra no mês, contas ainda a pagar, reserva de emergência e o risco, e termine com a frase "Isto não é uma recomendação profissional.".
-Se a pergunta não for sobre dinheiro, diga que você só ajuda com finanças.`;
+Se a pergunta não for sobre dinheiro, diga que você só ajuda com finanças.
+Depois da resposta, em uma última linha separada, escreva exatamente neste formato: SUGESTOES: pergunta 1 | pergunta 2 | pergunta 3
+São 3 perguntas curtas (até 60 caracteres), escritas como a pessoa perguntaria, que continuam o MESMO assunto da conversa e não repetem o que já foi perguntado.`;
 
 async function groq(path, key, body, fetcher) {
   try {
@@ -88,19 +90,40 @@ export async function validateGroqKey(key, { fetcher = fetch } = {}) {
   return value;
 }
 
-export async function askAssistant({ question, overview, balanceCents = null, fetcher = fetch }) {
+// Separa as sugestões de continuação que a IA coloca na última linha.
+export function splitSuggestions(raw) {
+  const match = /\n?[ \t]*SUGEST(?:Õ|O)ES?\s*:\s*([^\n]+)\s*$/i.exec(raw);
+  const answer = (match ? raw.slice(0, match.index) : raw).trim();
+  const suggestions = match
+    ? match[1].split('|').map(item => item.replace(/^[\s"'\-•\d.)]+|["']+$/g, '').trim()).filter(item => item.length >= 8 && item.length <= 80 && item.endsWith('?')).slice(0, 3)
+    : [];
+  return { answer, suggestions };
+}
+
+// Só as duas últimas trocas voltam para a IA, com tamanho limitado: o resto do cliente é ignorado.
+function cleanHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history.slice(-2).map(turn => ({
+    question: String(turn?.question || '').slice(0, MAX_QUESTION),
+    answer: String(turn?.answer || '').slice(0, 1500)
+  })).filter(turn => turn.question && turn.answer);
+}
+
+export async function askAssistant({ question, overview, balanceCents = null, history = [], fetcher = fetch }) {
   const text = String(question || '').trim();
   if (!text) throw new AssistantError('Escreva sua pergunta.', 422);
   if (text.length > MAX_QUESTION) throw new AssistantError(`Resuma a pergunta em até ${MAX_QUESTION} caracteres.`, 422);
   const key = currentKey();
   if (!key) {
     const answer = localAnswer(text, overview);
-    if (answer) return { answer, source: 'kito' };
+    if (answer) return { answer, suggestions: [], source: 'kito' };
     throw new AssistantError('Para essa pergunta é preciso conectar a IA. Clique em "Conectar IA grátis".', 422);
   }
   const messages = [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `Resumo financeiro:\n${assistantContext(overview, { balanceCents })}\n\nPergunta: ${text}` }
+    { role: 'user', content: `Resumo financeiro:\n${assistantContext(overview, { balanceCents })}` },
+    ...cleanHistory(history).flatMap(turn => [{ role: 'user', content: turn.question }, { role: 'assistant', content: turn.answer }]),
+    { role: 'user', content: text }
   ];
   let status = 0;
   for (const model of ASSISTANT_MODELS) {
@@ -112,9 +135,10 @@ export async function askAssistant({ question, overview, balanceCents = null, fe
     if (status === 404 || status === 400) continue;
     if (!response.ok) throw failure(status);
     const data = await response.json().catch(() => null);
-    const answer = String(data?.choices?.[0]?.message?.content || '').replace(/\*\*|__|^#+\s*/gm, '').trim();
+    const raw = String(data?.choices?.[0]?.message?.content || '').replace(/\*\*|__|^#+\s*/gm, '').trim();
+    const { answer, suggestions } = splitSuggestions(raw);
     if (!answer) throw new AssistantError('O Groq respondeu vazio. Pergunte de novo.');
-    return { answer: answer.slice(0, 3000), source: 'groq' };
+    return { answer: answer.slice(0, 3000), suggestions, source: 'groq' };
   }
   throw failure(status);
 }

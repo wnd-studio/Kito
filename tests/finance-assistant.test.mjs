@@ -40,7 +40,7 @@ test('com chave envia só o resumo e passa ao modelo reserva se o primeiro sair 
     return sent.length === 1 ? reply(404) : answered('**Cabe** no mês.');
   };
   const result = await askAssistant({ question: 'Posso investir?', overview, fetcher });
-  assert.deepEqual(result, { answer: 'Cabe no mês.', source: 'groq' });
+  assert.deepEqual(result, { answer: 'Cabe no mês.', suggestions: [], source: 'groq' });
   assert.deepEqual(sent.map(body => body.model), ASSISTANT_MODELS);
   assert.doesNotMatch(JSON.stringify(sent), /Maria|12345|gsk_/);
 });
@@ -59,4 +59,21 @@ test('a chave é conferida antes de ser guardada', async () => {
   await assert.rejects(() => validateGroqKey('curta', { fetcher: () => assert.fail('não pode chamar') }), /chave inteira/);
   await assert.rejects(() => validateGroqKey(KEY, { fetcher: async () => reply(401) }), /recusou/);
   assert.equal(await validateGroqKey(` ${KEY} `, { fetcher: async () => reply(200) }), KEY);
+});
+
+test('as sugestões de continuação saem da resposta e o histórico volta para a IA', async () => {
+  const { splitSuggestions, askAssistant, setGroqKeyProvider } = await import('../finance-assistant.mjs');
+  const parsed = splitSuggestions('Cabe sim.\nSUGESTOES: E se eu parcelar em 3x? | Vale um capacete junto? | Como guardo para o seguro?');
+  assert.equal(parsed.answer, 'Cabe sim.');
+  assert.deepEqual(parsed.suggestions, ['E se eu parcelar em 3x?', 'Vale um capacete junto?', 'Como guardo para o seguro?']);
+  assert.deepEqual(splitSuggestions('Só a resposta.').suggestions, []);
+  setGroqKeyProvider(() => 'gsk_' + 'a'.repeat(30));
+  let sent;
+  const fetcher = async (_url, init) => { sent = JSON.parse(init.body); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Ok.\nSUGESTOES: Dá para parcelar? | Vale esperar? | Quanto guardar?' } }] }) }; };
+  const overview = { month: '2026-12', totals: { incomeCents: 1, expenseCents: 1, netCents: 0 } };
+  const result = await askAssistant({ question: 'E o capacete?', overview, history: [{ question: 'Quero uma bicicleta', answer: 'Cabe no mês.' }, { question: 1, answer: '' }], fetcher });
+  assert.equal(result.suggestions.length, 3);
+  assert.equal(sent.messages.at(-3).content, 'Quero uma bicicleta');
+  assert.equal(sent.messages.at(-1).content, 'E o capacete?');
+  setGroqKeyProvider(() => undefined);
 });

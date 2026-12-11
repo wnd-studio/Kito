@@ -1487,9 +1487,35 @@ function financeMovementRow(m){
   return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):' · Manual'}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
 }
 // Assistente: o histórico fica só na memória da janela e some ao fechar o Kito.
-const ASSISTANT_CHIPS=['No que gastei mais?','Onde posso economizar?','Dá para investir R$ 200 este mês?'];
+// Sugestões que mudam com os números do mês: o que sobrou, a maior categoria, orçamento estourado, contas a vencer.
+function assistantChips(){
+  const ov=state.financeOverview||state.financeCurrent;
+  const chips=['No que gastei mais?'];
+  if(!ov||!ov.totals)return [...chips,'Onde posso economizar?'];
+  const net=Number(ov.totals.netCents)||0;
+  const top=(ov.categories||[])[0];
+  const over=(ov.budgets||[]).find(b=>b.limitCents>0&&b.spentCents>b.limitCents);
+  const prev=ov.comparison?.hasData?Number(ov.comparison.expenseCents)||0:0;
+  const spent=Number(ov.totals.expenseCents)||0;
+  if(over)chips.push(`Por que estourei o orçamento de ${over.name}?`);
+  else if(top&&top.percent>=35)chips.push(`Dá para gastar menos com ${top.name}?`);
+  if(prev>0&&spent>prev*1.1)chips.push('Por que gastei mais que no mês passado?');
+  if(net>0){
+    const step=[5000,2000,1000,500,200,100,50].find(v=>v*100<=net/2);
+    chips.push(step?`Dá para investir ${money(step*100).replace(',00','')} este mês?`:'Vale guardar o que sobrou?');
+  }else if(spent>0)chips.push('Como fecho o mês no positivo?');
+  if((ov.upcoming?.totalCents||0)>0)chips.push('Consigo pagar o que falta este mês?');
+  else if((ov.recurring?.monthlyCents||0)>0)chips.push('Vale cortar alguma assinatura?');
+  if(chips.length<3)chips.push('Onde posso economizar?');
+  return chips.slice(0,4);
+}
 // Com os valores ocultos, as respostas também escondem as quantias.
 const assistantText=value=>escapeHTML(hideBalances?String(value).replace(/R\$\s?[\d.]+(,\d{2})?/g,'••••••'):value);
+// Depois de uma resposta da IA, as sugestões seguem o assunto da conversa; antes, valem as do mês.
+function assistantNextChips(){
+  const last=state.assistant.turns.at(-1);
+  return last?.suggestions?.length&&!last.pending?last.suggestions:assistantChips();
+}
 function assistantMarkup(){
   const a=state.assistant;
   const turns=a.turns.map(t=>`<div class="assistant-turn">
@@ -1500,7 +1526,7 @@ function assistantMarkup(){
     ${cardHeading('Pergunte ao Kito',button(a.configured?'Chave da IA':'Conectar IA grátis','add-ai-key','settings','button outline'))}
     <div class="assistant-stage" aria-hidden="true"></div>
     ${turns?`<div class="assistant-log" role="log" aria-live="polite">${turns}</div>`:`<p class="finance-empty-line">${a.configured?'Pergunte sobre os seus gastos ou conte um investimento que você quer fazer.':'Sem a IA, o Kito já responde no que você gastou mais. Conecte a IA grátis para pedir opinião e dicas.'}</p>`}
-    <div class="assistant-chips">${ASSISTANT_CHIPS.map(q=>`<button type="button" class="assistant-chip" data-action="assistant-ask" data-value="${escapeHTML(q)}" ${a.busy?'disabled':''}>${escapeHTML(q)}</button>`).join('')}</div>
+    <div class="assistant-chips">${assistantNextChips().map(q=>`<button type="button" class="assistant-chip" data-action="assistant-ask" data-value="${escapeHTML(q)}" ${a.busy?'disabled':''}>${assistantText(q)}</button>`).join('')}</div>
     <form class="assistant-form" data-form="assistant">
       <input id="assistant-question" name="question" type="text" maxlength="400" required autocomplete="off" aria-label="Sua pergunta sobre finanças" placeholder="Ex.: vale a pena colocar R$ 500 no Tesouro?" value="${escapeHTML(a.draft)}">
       <button type="submit" class="button primary" ${a.busy?'disabled':''}>Perguntar</button>
@@ -1537,17 +1563,18 @@ async function askKito(question){
   a.busy=true;a.draft='';a.turns=[...a.turns.slice(-2),turn];render();scrollAssistantLog();
   assistantActor?.mode('think');
   try{
-    const result=await api('/api/finance/assistant',{question:text,month:state.financeMonth||localDay().slice(0,7)});
-    turn.answer=result.answer;
+    const history=a.turns.filter(t=>t!==turn&&t.answer).map(t=>({question:t.question,answer:t.answer}));
+    const result=await api('/api/finance/assistant',{question:text,history,month:state.financeMonth||localDay().slice(0,7)});
+    turn.answer=result.answer;turn.suggestions=result.suggestions||[];
   }catch(error){
     turn.error=error.message;a.draft=text;
   }
   turn.pending=false;a.busy=false;
-  assistantActor?.mode('idle');
   if(turn.answer)turn.shown=0;
   if(state.view==='finance'){render();scrollAssistantLog();}
-  if(turn.error){assistantActor?.shake();return;}
-  assistantActor?.hop();
+  const home=assistantActor?.mode('idle');
+  if(turn.error){await home;assistantActor?.shake();return;}
+  home?.then(()=>assistantActor?.hop());
   await typeAnswer(turn);
 }
 function financeView(){

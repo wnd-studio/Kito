@@ -297,7 +297,7 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/finance/assistant'){
         // Os números saem do banco local; o que o cliente mandar além da pergunta e do mês é ignorado.
         const month=data.month?String(data.month):undefined;
-        return json(res,200,await askAssistant({question:data.question,overview:financeSnapshot(month),balanceCents:bankSnapshot(month).balanceCents}));
+        return json(res,200,await askAssistant({question:data.question,overview:financeSnapshot(month),balanceCents:bankSnapshot(month).balanceCents,history:data.history}));
       }
       if(url.pathname==='/api/finance/bills')return json(res,200,{ok:true,...addFinanceBill(data)});
       if(url.pathname==='/api/finance/budgets')return json(res,200,{ok:true,budget:setFinanceBudget(data)});
