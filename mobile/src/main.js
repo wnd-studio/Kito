@@ -765,6 +765,8 @@ async function start() {
   }
   await loadSync(native);
   render();
+  const boot = document.getElementById('boot');
+  if (boot) { boot.classList.add('is-done'); setTimeout(() => boot.remove(), 400); }
   runSync();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) runSync(); });
   setInterval(() => { if (!document.hidden) runSync(); }, 90000);

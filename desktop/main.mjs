@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join, resolve } from 'node:path';
 import { release } from 'node:os';
 import { checkLatestRelease } from './update-check.mjs';
+import { showSplash } from './splash.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const isolatedTestData = process.env.WND_TEST_USER_DATA_DIR
@@ -36,6 +37,8 @@ function micaSupported() {
 }
 const useMica = micaSupported();
 let mainWindow;
+let splash = null;
+let splashTimer = null;
 let localServer;
 let pluggyCredentials = null;
 let tray;
@@ -485,6 +488,9 @@ async function createDesktopWindow() {
   mainWindow.on('unmaximize', syncMaximized);
   mainWindow.once('ready-to-show', () => {
     if (!process.argv.includes('--hidden')) mainWindow.show();
+    clearTimeout(splashTimer);
+    splash?.close();
+    splash = null;
   });
   mainWindow.on('close', event => {
     if (!quitting && tray) {
@@ -511,6 +517,13 @@ if (hasSingleInstance) {
     return mainWindow.isMaximized();
   });
   app.whenReady().then(async () => {
+    if ((!isolatedTestData || process.env.KITO_TEST_SPLASH) && !process.argv.includes('--hidden')) {
+      // Só aparece se a abertura demorar: em máquina rápida a janela principal entra antes e nada pisca.
+      const delay = Number(process.env.KITO_SPLASH_DELAY ?? 350);
+      splashTimer = setTimeout(() => {
+        try { splash = showSplash(projectRoot, join(projectRoot, 'desktop', 'app-icon.png')); } catch { splash = null; }
+      }, delay);
+    }
     app.setAppUserModelId(APP_USER_MODEL_ID);
     try { ensureStartMenuShortcut(); }
     catch (error) { console.error(`Atalho do Menu Iniciar: ${error.message}`); }
@@ -533,6 +546,8 @@ if (hasSingleInstance) {
         console.error(`Sincronização bancária: ${error.message}`)), 3600000);
     }
   }).catch(error => {
+    clearTimeout(splashTimer);
+    splash?.close();
     dialog.showErrorBox('Não foi possível iniciar o Kito', error.message);
     app.quit();
   });

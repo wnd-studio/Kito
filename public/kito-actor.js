@@ -262,7 +262,7 @@
       if (finished) return;
       finished = true;
       await intro;
-      const left = 900 - (Date.now() - started);
+      const left = 600 -(Date.now() - started);
       if (left > 0) await wait(left);
       if (reduced()) { splash.remove(); return; }
       actor.talk(0);

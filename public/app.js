@@ -62,6 +62,7 @@ const paths = {
   arrow: '<path d="M4.5 12h15M13.5 6l6 6-6 6"/>',
   external: '<path d="M14 4.5h5.5V10M19.5 4.5 11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  sparkle: '<path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18l-1.8-5.4-5.7-1.8L10.2 9z"/><path d="M18.5 3.5v3M17 5h3"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   trash: '<path d="M4.5 7h15M9.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v2M6.5 7l.8 11.5A2 2 0 0 0 9.3 20.5h5.4a2 2 0 0 0 2-1.9L17.5 7M10.2 11v5.5M13.8 11v5.5"/>',
@@ -944,6 +945,27 @@ function hojeHealth(){
       :'<p class="hoje-health-empty">Salve seu peso e altura para acompanhar aqui.</p>'}
     ${extras.length?`<p class="hoje-health-extras">${extras.map(e=>`<span>${e}</span>`).join('')}</p>`:''}</section>`;
 }
+// Dicas: uma por vez, só as que combinam com o que a pessoa ainda não configurou. "Entendi" a esconde para sempre.
+const TIPS = [
+  { id:'busca', text:'Aperte Ctrl K em qualquer tela para buscar uma vaga, abrir um módulo ou criar uma tarefa sem tirar a mão do teclado.' },
+  { id:'correio', when:()=>state.mailStatus&&!state.mailStatus.connected, text:'Conecte o Gmail para ver respostas de recrutadores e responder sem sair do Kito.', go:'correio', label:'Conectar Gmail' },
+  { id:'banco', when:()=>state.hub.modules.finance!==false&&state.banking&&!(state.banking.items||[]).length, text:'Conecte seu banco em Dinheiro e os gastos entram sozinhos, já separados por categoria.', go:'finance', label:'Abrir Dinheiro' },
+  { id:'rotina', when:()=>state.hub.modules.routine!==false&&!state.hub.routines.length, text:'Dê um horário às atividades da rotina e o Kito avisa no Windows na hora certa.', go:'routine', label:'Montar rotina' },
+  { id:'busca-diaria', when:()=>state.hub.automation&&!state.hub.automation.daily_search, text:'Ligue a busca diária de vagas: o Kito procura de manhã e avisa só quando achar algo com a sua cara.', go:'settings', label:'Ligar busca diária' },
+  { id:'celular', when:()=>state.sync&&!state.sync.account, text:'Crie uma conta em Configurações e entre com ela no app do celular para ver as mesmas tarefas e finanças nos dois.', go:'settings', label:'Criar conta' },
+  { id:'bandeja', text:'Fechar a janela não encerra o Kito: ele continua na bandeja do Windows para lembrar da rotina e avisar de vagas novas.' },
+  { id:'pergunta', when:()=>state.hub.modules.finance!==false, text:'Em Dinheiro, use "Pergunte ao Kito" para saber, por exemplo, onde você gastou mais neste mês.', go:'finance', label:'Perguntar' },
+  { id:'vagas', text:'Nenhuma candidatura sai sem a sua aprovação. Abra a vaga, confira o anúncio e só então aprove.' }
+];
+let tipOffset = 0;
+const tipsDone = () => { try { return new Set(JSON.parse(localStorage.getItem('kito.tipsDone') || '[]')); } catch { return new Set(); } };
+function tipHTML() {
+  const done = tipsDone();
+  const list = TIPS.filter(t => !done.has(t.id) && (!t.when || t.when()));
+  if (!list.length) return '';
+  const tip = list[tipOffset % list.length];
+  return `<aside class="hoje-tip" aria-label="Dica do Kito">${icon('sparkle',18)}<p>${escapeHTML(tip.text)}</p><span class="hoje-tip-actions">${tip.go?`<button type="button" class="button outline" data-action="go-${tip.go}">${escapeHTML(tip.label)}</button>`:''}${list.length>1?'<button type="button" class="button subtle" data-action="tip-next">Outra dica</button>':''}<button type="button" class="button subtle" data-action="tip-done" data-id="${tip.id}">Entendi</button></span></aside>`;
+}
 function overviewView(){
   const hour=new Date().getHours();
   const greeting=hour<5?'Boa noite':hour<12?'Bom dia':hour<18?'Boa tarde':'Boa noite';
@@ -955,6 +977,7 @@ function overviewView(){
       <div class="intro-content"><h1>${greeting}${name}</h1><p>${escapeHTML(today.charAt(0).toUpperCase()+today.slice(1))}. ${hojeSummary()}</p></div>
       ${state.hub.modules.tasks!==false?`<div class="intro-actions"></div>`:''}
     </section>
+    ${tipHTML()}
     <div class="hoje-grid">
       ${hojeWeek()}${showMoney?hojeMoney():''}${next}${health}${hojeJobs()}${hojeMail()}${hojeShortcuts()}
     </div>
@@ -1054,6 +1077,17 @@ const mailDate = value => {
     day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'
   }).format(date) : '';
 };
+const senderName = from => String(from || '').replace(/<[^>]*>/g,'').replace(/^["'\s]+|["'\s]+$/g,'') || String(from || '').replace(/[<>]/g,'') || 'Remetente';
+const mailWhen = value => {
+  const date = new Date(Number(value));
+  if (!Number.isFinite(date.getTime())) return '';
+  const days = Math.floor((new Date().setHours(0,0,0,0) - new Date(date).setHours(0,0,0,0)) / 86400000);
+  if (days <= 0) return new Intl.DateTimeFormat('pt-BR', { hour:'2-digit', minute:'2-digit' }).format(date);
+  if (days === 1) return 'Ontem';
+  if (days < 7) return new Intl.DateTimeFormat('pt-BR', { weekday:'short' }).format(date).replace('.','');
+  return new Intl.DateTimeFormat('pt-BR', { day:'2-digit', month:'short' }).format(date).replace('.','');
+};
+const MAIL_FILTERS = [['all','Todas'],['tracked','Candidaturas'],['unread','Não lidas']];
 function updateMailBadge() {
   const badge = $('#nav-mail-unread');
   if (!badge) return;
@@ -1315,30 +1349,34 @@ function mailView() {
   const uncertainAlerts = Number(status?.alerts?.uncertain || 0);
   const failedAlerts = Number(status?.alerts?.failed || 0);
   const linked = status?.linked || [];
+  const tracked = id => linked.find(item => item.threadId === id);
+  const filter = MAIL_FILTERS.some(([key]) => key === state.mailFilter) ? state.mailFilter : 'all';
   const threads = state.mailThreads.filter(thread => {
     const search = state.mailSearch.trim().toLowerCase();
+    if (filter === 'tracked' && !tracked(thread.id)) return false;
+    if (filter === 'unread' && !tracked(thread.id)?.unread) return false;
     return !search || `${thread.subject} ${thread.snippet} ${thread.messages?.at(-1)?.from || ''}`.toLowerCase().includes(search);
   });
   const thread = state.mailThread;
   const selected = thread?.id || '';
-  const tracked = id => linked.find(item => item.threadId === id);
   const threadList = threads.map(item => {
     const relation = tracked(item.id);
     const last = item.messages?.at(-1);
+    const who = relation?.company || senderName(last?.from);
     return `<button type="button" class="mail-thread-row ${selected===item.id?'is-selected':''} ${relation?.unread?'is-unread':''}" data-action="mail-open-thread" data-id="${escapeHTML(item.id)}">
-      <span class="mail-thread-avatar">${escapeHTML((relation?.company || last?.from || '?').slice(0,1).toUpperCase())}</span>
-      <span class="mail-thread-info"><span class="mail-thread-title">${text(relation?.company || last?.from || 'Remetente')}</span><strong>${text(item.subject || '(sem assunto)')}</strong><small>${text(item.snippet || last?.body || '')}</small></span>
-      <span class="mail-thread-meta">${mailDate(item.updatedAt)}${relation?.unread?'<i aria-label="Resposta não lida"></i>':''}</span>
+      <span class="mail-thread-avatar">${escapeHTML(who.slice(0,1).toUpperCase())}</span>
+      <span class="mail-thread-info"><span class="mail-thread-title">${text(who)}</span><strong>${text(item.subject || '(sem assunto)')}</strong><small>${text(item.snippet || last?.body || '')}</small>${relation?`<em class="mail-tag">${icon('briefcase',12)} ${text(relation.title || 'Candidatura')}</em>`:''}</span>
+      <span class="mail-thread-meta"><time>${mailWhen(item.updatedAt)}</time>${relation?.unread?'<i aria-label="Resposta não lida"></i>':''}</span>
     </button>`;
   }).join('');
   const conversation = thread ? `<section class="mail-conversation" aria-label="Conversa selecionada">
-      <div class="mail-conversation-top"><div><span class="mail-kicker">CONVERSA</span><h2>${text(thread.subject || '(sem assunto)')}</h2>${tracked(thread.id)?`<p>${text(tracked(thread.id).company)} · ${text(tracked(thread.id).title)}</p>`:''}</div><button type="button" class="button outline" data-action="mail-close-thread">${icon('close',15)} Fechar</button></div>
-      <div class="mail-message-stack">${(thread.messages||[]).map(message=>`<article class="mail-message"><div class="mail-message-heading"><div><strong>${text(message.from)}</strong><small>Para ${text(message.to)}</small></div><time>${mailDate(message.date)}</time></div><div class="mail-message-body">${text(message.body)}</div></article>`).join('')}</div>
-      <form data-form="mail-reply" data-id="${escapeHTML(thread.id)}" class="mail-reply"><p class="mail-reply-to">${icon('mail',15)}<span>Para: <strong>${thread.replyTo?escapeHTML(thread.replyTo):'destinatário não identificado'}</strong></span></p><label class="form-field"><span>Responder nesta conversa</span><textarea name="message" maxlength="16000" rows="5" required placeholder="Escreva sua resposta...">${escapeHTML(state.mailDraft)}</textarea></label><div class="mail-reply-foot"><small>Enviado por ${text(status?.email || 'sua conta Gmail')} após você clicar em enviar.</small><button type="submit" class="button primary">${icon('arrow',15)} Enviar resposta</button></div></form>
+      <div class="mail-conversation-top"><div><h2>${text(thread.subject || '(sem assunto)')}</h2>${tracked(thread.id)?`<p><span class="mail-tag">${icon('briefcase',12)} Candidatura</span> ${text(tracked(thread.id).company)} · ${text(tracked(thread.id).title)}</p>`:''}</div><button type="button" class="button outline" data-action="mail-close-thread">${icon('close',15)} Fechar</button></div>
+      <div class="mail-message-stack">${(thread.messages||[]).map(message=>`<article class="mail-message"><span class="mail-thread-avatar">${escapeHTML(senderName(message.from).slice(0,1).toUpperCase())}</span><div class="mail-message-main"><div class="mail-message-heading"><div><strong>${text(senderName(message.from))}</strong><small>Para ${text(message.to)}</small></div><time>${mailDate(message.date)}</time></div><div class="mail-message-body">${text(message.body)}</div></div></article>`).join('')}</div>
+      <form data-form="mail-reply" data-id="${escapeHTML(thread.id)}" class="mail-reply"><p class="mail-reply-to">${icon('mail',15)}<span>Para: <strong>${thread.replyTo?escapeHTML(thread.replyTo):'destinatário não identificado'}</strong></span></p><label class="form-field"><span class="sr-only">Responder nesta conversa</span><textarea name="message" maxlength="16000" rows="4" required placeholder="Escreva sua resposta...">${escapeHTML(state.mailDraft)}</textarea></label><div class="mail-reply-foot"><small>Enviado por ${text(status?.email || 'sua conta Gmail')} só depois que você clicar em enviar.</small><button type="submit" class="button primary">${icon('arrow',15)} Enviar resposta</button></div></form>
     </section>` : `<section class="mail-conversation mail-placeholder">${icon('inbox',28)}<h2>Selecione uma conversa</h2><p>Leia as mensagens e responda aos recrutadores aqui no Kito.</p></section>`;
 
   return `${pageHeading('Correio','Candidaturas, respostas e conversas em um só lugar.',connected?button('Sincronizar agora','mail-sync','refresh','button outline'):'')}
-    <section class="mail-summary" aria-label="Situação das candidaturas"><div><span>Conta de envio</span><strong>${text(status?.email || 'Nenhuma conta conectada')}</strong><small><i class="mail-indicator ${connected?'is-on':''}"></i> ${connected?'Gmail conectado':state.mailCancelling?'Cancelando autorização...':state.mailConnecting?'Autorização em andamento':'Aguardando conexão'}</small></div><div><span>Aguardando envio</span><strong>${pending}</strong><small>Já aprovadas por e-mail</small></div><div><span>Respostas novas</span><strong>${unread}</strong><small>De recrutadores acompanhados</small></div></section>
+    ${connected?'':`<section class="mail-summary" aria-label="Situação das candidaturas"><div><span>Conta de envio</span><strong>${text(status?.email || 'Nenhuma conta conectada')}</strong><small><i class="mail-indicator ${connected?'is-on':''}"></i> ${connected?'Gmail conectado':state.mailCancelling?'Cancelando autorização...':state.mailConnecting?'Autorização em andamento':'Aguardando conexão'}</small></div><div><span>Aguardando envio</span><strong>${pending}</strong><small>Já aprovadas por e-mail</small></div><div><span>Respostas novas</span><strong>${unread}</strong><small>De recrutadores acompanhados</small></div></section>`}
     ${state.mailError?`<div class="mail-alert" role="alert">${icon('shield',17)}<span>${text(state.mailError)}</span></div>`:''}
     ${pendingAlerts || uncertainAlerts || failedAlerts ? `<div class="mail-alert" role="status">${icon('inbox',17)}<span>${pendingAlerts ? `${pendingAlerts} ${pendingAlerts===1?'aviso de vaga aguardando envio':'avisos de vagas aguardando envio'}. ` : ''}${uncertainAlerts ? `${uncertainAlerts} ${uncertainAlerts===1?'aviso aguardando confirmação do Gmail':'avisos aguardando confirmação do Gmail'}. ` : ''}${failedAlerts ? `${failedAlerts} ${failedAlerts===1?'aviso não enviado':'avisos não enviados'} (verifique a conexão).` : ''}</span></div>` : ''}
     ${!status?`<section class="panel mail-setup"><h2>Carregando Gmail...</h2><p>Consultando o estado da conexão.</p></section>`:!connected?`<section class="panel mail-setup"><span class="mail-kicker">GMAIL · GOOGLE OAUTH</span><h2>Conecte seu e-mail de trabalho</h2><p>Autorize ${text(status.email || 'sua conta Gmail')} para enviar candidaturas aprovadas, acompanhar respostas e responder diretamente pelo aplicativo.</p>
@@ -1347,9 +1385,8 @@ function mailView() {
         : !status.credentialsReady
           ? `<form data-form="mail-configure" class="mail-config-form"><p>O Client ID já está salvo. Informe o Client Secret correspondente para concluir a configuração.</p><label class="form-field"><span>Client Secret do Google OAuth</span><input type="password" name="clientSecret" placeholder="Cole o Client Secret gerado pelo Google" required autocomplete="new-password" spellcheck="false" maxlength="512"></label><button type="submit" class="button primary">${icon('check',16)} Salvar Client Secret</button></form>`
           : `<div class="mail-connect-actions"><button type="button" class="button primary" data-action="mail-connect" ${state.mailConnecting || state.mailCancelling?'disabled':''}>${icon('link',16)} ${state.mailConnecting?'Aguardando autorização...':'Conectar Gmail'}</button>${state.mailConnecting?`<button type="button" class="button outline" data-action="mail-connect-cancel" ${state.mailCancelling?'disabled':''}>${state.mailCancelling?'Cancelando...':'Cancelar'}</button>`:''}</div><details class="mail-change-config"><summary>Alterar credenciais OAuth</summary><form data-form="mail-configure" class="mail-config-form"><label class="form-field"><span>Novo Client ID (opcional)</span><input type="text" name="clientId" autocomplete="off" spellcheck="false" maxlength="220" placeholder="Deixe vazio para manter o atual"></label><label class="form-field"><span>Client Secret</span><input type="password" name="clientSecret" placeholder="Informe o novo Client Secret" required autocomplete="new-password" spellcheck="false" maxlength="512"></label><button type="submit" class="button outline">Atualizar credenciais</button></form></details>`
-      }      <p class="mail-setup-guide">No Google Cloud, ative a Gmail API, configure a tela de consentimento OAuth e crie um ID OAuth do tipo <strong>Aplicativo para computador</strong>. O Google gera um Client ID e um Client Secret para esse cliente. Informe os dois campos. O segredo fica protegido pelo armazenamento criptografado do Windows. Se o projeto estiver em modo de teste, inclua ${text(status.email || 'sua conta Gmail')} como usuário de teste.</p></section>`:`<div class="mail-connected-bar"><div>${icon('check',17)} <span>Conta autorizada. As candidaturas aprovadas por e-mail são processadas automaticamente.</span></div><button type="button" data-action="mail-disconnect" class="button subtle">Desconectar</button></div>
-      ${linked.length?`<section class="panel mail-tracked"><div class="card-heading"><h2>Conversas de candidaturas</h2><span class="tiny-note">${plural(linked.length,'acompanhada','acompanhadas')}</span></div><div class="mail-tracked-list">${linked.map(link=>`<button type="button" class="mail-tracked-item" data-action="mail-open-thread" data-id="${escapeHTML(link.threadId)}"><span><strong>${text(link.company)}</strong><small>${text(link.title)}</small></span>${link.unread?'<span class="mail-new-label">Nova resposta</span>':icon('chevron',16)}</button>`).join('')}</div></section>`:''}
-      <section class="mail-layout"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${plural(state.mailThreads.length,'conversa','conversas')}</span>`}</div><div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':'Nenhuma conversa encontrada.'}</div>`}</div></div>${conversation}</section>`}
+      }      <p class="mail-setup-guide">No Google Cloud, ative a Gmail API, configure a tela de consentimento OAuth e crie um ID OAuth do tipo <strong>Aplicativo para computador</strong>. O Google gera um Client ID e um Client Secret para esse cliente. Informe os dois campos. O segredo fica protegido pelo armazenamento criptografado do Windows. Se o projeto estiver em modo de teste, inclua ${text(status.email || 'sua conta Gmail')} como usuário de teste.</p></section>`:`<div class="mail-connected-bar"><div><i class="mail-indicator is-on"></i> <span><strong>${text(status?.email || 'Gmail')}</strong> conectado</span>${pending?`<span class="mail-chip">${plural(pending,'aguardando envio','aguardando envio')}</span>`:''}${unread?`<span class="mail-chip is-blue">${plural(unread,'resposta nova','respostas novas')}</span>`:''}</div><button type="button" data-action="mail-disconnect" class="button subtle">Desconectar</button></div>
+      <section class="mail-layout ${thread?'has-thread':''}"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${plural(threads.length,'conversa','conversas')}</span>`}</div><div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="filter-bar mail-filters" role="group" aria-label="Filtrar conversas">${MAIL_FILTERS.map(([key,label])=>`<button type="button" class="filter ${filter===key?'selected':''}" aria-pressed="${filter===key}" data-action="mail-filter" data-filter="${key}">${label}</button>`).join('')}</div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':filter==='all'&&!state.mailSearch?'Sua caixa de entrada está vazia.':'Nenhuma conversa neste filtro.'}</div>`}</div></div>${conversation}</section>`}
   `;
 }
 function tasksView(){
@@ -2230,6 +2267,15 @@ document.addEventListener('click',async event=>{
     localStorage.setItem('kito.hideBalances', String(hideBalances));
     render();
     return;
+  }
+  if(action==='tip-next'){tipOffset++;render();return;}
+  if(action==='tip-done'){
+    const done=tipsDone();done.add(id);
+    try{localStorage.setItem('kito.tipsDone',JSON.stringify([...done]));}catch{}
+    tipOffset=0;render();return;
+  }
+  if(action==='mail-filter'){
+    state.mailFilter=target.dataset.filter||'all';render();return;
   }
   if(action==='mail-close-thread'){
     state.mailThread=null;state.mailDraft='';render();return;
