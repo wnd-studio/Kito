@@ -1847,3 +1847,14 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 @media (prefers-reduced-motion: reduce) { .job-requirements > summary::after { transition: none; } }
 .job-req-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-3); font-size: 12.5px; }
 .job-requirements[open] .job-req-preview { display: none; }
+
+/* Finanças: esqueleto de carregamento */
+.finance-skeleton { display: grid; gap: 14px; }
+.skel-panel { display: grid; gap: 12px; padding: 20px 22px; }
+.skel { display: block; max-width: 100%; border-radius: 8px; background: linear-gradient(100deg, var(--fill-2) 30%, color-mix(in srgb, var(--fill-2) 40%, var(--surface)) 50%, var(--fill-2) 70%); background-size: 220% 100%; animation: skel-shimmer 1.4s ease-in-out infinite; }
+.skel-chart { height: 120px; width: 100%; border-radius: 12px; }
+.skel-row { display: flex; align-items: center; gap: 12px; }
+.skel-row > div { flex: 1; display: grid; gap: 8px; }
+.skel-dot { flex: none; width: 36px; height: 36px; border-radius: 50%; }
+@keyframes skel-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }

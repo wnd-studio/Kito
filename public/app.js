@@ -570,6 +570,7 @@ function render(){
   if(state.view==='finance')mountAssistantActor();
   if(state.view==='health'){const m=healthMeasures();window.kitoMascot?.mount($('.mascot-holder',main),m.height,m.weight);}
   // Larguras proporcionais via propriedade CSS (a CSP não permite style="" no HTML gerado).
+  main.querySelectorAll('.skel[data-w]').forEach(el=>{el.style.width=`${Number(el.dataset.w)||50}%`;el.style.height=`${Number(el.dataset.h)||14}px`;});
   main.querySelectorAll('[data-flow]').forEach(el=>el.style.setProperty('--flow',`${Math.max(0,Math.min(100,Number(el.dataset.flow)||0))}%`));
   // Entrada curta só quando a página muda; atualizações silenciosas não animam.
   if(lastRenderedView!==state.view){
@@ -1501,6 +1502,7 @@ async function showFinanceMonth(month){
   state.financeCategory='';
   if(!month||month===current){state.financeOverview=state.financeCurrent;render();return;}
   state.financeLoading=true;
+  render();
   try{state.financeOverview=await api(`/api/finance/overview?month=${month}`);state.financeError='';}
   catch(error){state.financeError=error.message;toast(error.message,'error');}
   finally{state.financeLoading=false;render();main.querySelector('[data-action="finance-month"][data-value="prev"]')?.focus({preventScroll:true});}
@@ -1620,6 +1622,15 @@ async function askKito(question){
   home?.then(()=>assistantActor?.hop());
   await typeAnswer(turn);
 }
+// Esqueleto enquanto o resumo carrega: mantém o layout e evita mostrar números do mês anterior.
+function financeSkeleton(){
+  const line=(w,h=14)=>`<span class="skel" data-w="${w}" data-h="${h}"></span>`;
+  return `<div class="finance-skeleton" role="status" aria-busy="true" aria-label="Carregando suas finanças">
+    <section class="panel skel-panel">${line(30,12)}${line(46,34)}${line(70,10)}</section>
+    <section class="panel skel-panel">${line(24,14)}<span class="skel skel-chart"></span></section>
+    <section class="panel skel-panel">${line(32,14)}${[0,1,2].map(()=>`<div class="skel-row"><span class="skel skel-dot"></span><div>${line(48)}${line(30,10)}</div></div>`).join('')}</section>
+  </div>`;
+}
 function financeView(){
   const ov=state.financeOverview;
   const bank=state.banking||{configured:false,items:[],accounts:[],transactions:[],balanceCents:null};
@@ -1640,8 +1651,9 @@ function financeView(){
     </div>
     ${segmented([['month','Mês'],['six','6 meses']],state.financeRange,'finance-range','Período do resumo')}
   </div>`;
+  if(state.financeLoading||(!ov&&!state.financeError))return `${heading}${toolbar}${financeSkeleton()}`;
   if(!ov){
-    return `${heading}${toolbar}<section class="panel">${state.financeError?empty('Resumo indisponível',escapeHTML(state.financeError)):empty('Calculando suas finanças','Aguarde enquanto o Kito junta seus lançamentos e bancos.')}</section>`;
+    return `${heading}${toolbar}<section class="panel">${empty('Resumo indisponível',escapeHTML(state.financeError))}</section>`;
   }
   const t=ov.totals, cmp=ov.comparison||{};
   const sources=ov.sources||{};
