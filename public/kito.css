@@ -1831,3 +1831,19 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 .filter.selected span.filter-n { background: color-mix(in srgb, var(--accent-ink) 14%, transparent); color: inherit; }
 .job-new { margin-left: 8px; padding: 1px 7px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-size: 11px; font-style: normal; font-weight: 700; vertical-align: 2px; }
 @media (max-width: 900px) { .sort-select { margin-left: 0; justify-content: space-between; } }
+
+/* Detalhe da vaga: requisitos em lista, recolhidos quando longos */
+.job-requirements > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; border-radius: var(--r-md); }
+.job-requirements > summary::-webkit-details-marker { display: none; }
+.job-requirements > summary h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.job-requirements > summary h3 span { padding: 1px 8px; border-radius: var(--r-pill); background: var(--fill-2); color: var(--label-2); font-size: 12px; font-weight: 500; }
+.job-requirements > summary::after { content: ""; width: 8px; height: 8px; margin-right: 4px; border-right: 2px solid var(--label-3); border-bottom: 2px solid var(--label-3); transform: rotate(45deg); transition: transform 160ms ease; }
+.job-requirements[open] > summary::after { transform: rotate(-135deg); }
+.job-requirements > summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.job-requirements[open] > summary { margin-bottom: 8px; }
+.job-req-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.5; }
+.job-req-list li::marker { color: var(--accent-text); }
+.job-requirements[open] > p, .job-requirements[open] > .job-req-list { max-height: 320px; overflow-y: auto; }
+@media (prefers-reduced-motion: reduce) { .job-requirements > summary::after { transition: none; } }
+.job-req-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-3); font-size: 12.5px; }
+.job-requirements[open] .job-req-preview { display: none; }
