@@ -9,7 +9,7 @@ export function splashPage(logo) {
 html,body{margin:0;height:100%;overflow:hidden;background:#141615;color:#f2f1ec;font:500 14px "Segoe UI Variable Text","Segoe UI",sans-serif;-webkit-user-select:none;user-select:none}
 body{display:grid;place-items:center;border:1px solid #2b2f2d;box-sizing:border-box;border-radius:14px}
 main{display:grid;justify-items:center;gap:18px;animation:in .45s cubic-bezier(.2,.8,.2,1) both}
-img{width:84px;height:84px;border-radius:22px;animation:bob 1.6s ease-in-out infinite}
+img{width:108px;height:auto;box-sizing:border-box;padding:22px 14px;background:#1c1c1e;border-radius:24px;animation:bob 1.6s ease-in-out infinite}
 p{margin:0;color:#a9aea9;letter-spacing:.01em}
 .bar{width:132px;height:3px;border-radius:3px;background:#262a28;overflow:hidden}
 .bar i{display:block;width:44%;height:100%;border-radius:3px;background:#8fd6a6;animation:run 1.15s ease-in-out infinite}

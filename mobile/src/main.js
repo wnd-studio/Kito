@@ -5,6 +5,7 @@ import { Preferences } from '@capacitor/preferences';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Browser } from '@capacitor/browser';
+import { setupRubberBand } from './rubber.js';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { initialData, normalizeData, today, month, money, parseCents, safeUrl, billForMonth, newEntry,
@@ -14,6 +15,7 @@ import { initialData, normalizeData, today, month, money, parseCents, safeUrl, b
 const storageKey = 'kito.mobile.data.v1';
 const native = Capacitor.isNativePlatform();
 const main = document.querySelector('#main');
+setupRubberBand(main);
 const tabs = document.querySelector('#tabs');
 const header = document.querySelector('#app-header');
 const headerTitle = document.querySelector('#header-title');

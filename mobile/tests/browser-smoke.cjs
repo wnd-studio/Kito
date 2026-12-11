@@ -52,7 +52,8 @@ async function main() {
     await page.getByRole('heading',{name:/Hoje/}).waitFor();
     const logo = page.locator('.app-header .brand-mark img');
     await logo.waitFor({state:'visible'});
-    assert.equal(await logo.getAttribute('src'),'/kito-mark.png','Logo do cabeçalho deve usar a marca oficial');
+    assert.equal(await logo.getAttribute('src'),'/icon-192.png','Logo do cabeçalho deve usar a marca oficial');
+    assert.ok(await logo.evaluate(img => img.naturalWidth === img.naturalHeight && Math.abs(img.getBoundingClientRect().width - img.getBoundingClientRect().height) < 1),'Logo do cabeçalho não pode ficar esticada');
     assert.ok(await logo.evaluate(img => img.complete && img.naturalWidth > 0),'Logo do Kito deve carregar');
     await page.locator('[data-nav="tasks"]').last().click();
     await page.locator('[data-add="tasks"]').click();
