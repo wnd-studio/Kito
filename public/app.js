@@ -10,7 +10,7 @@ const state = { view: 'overview', hub: null, banking: null, jobs: [], counts: {}
   mailConnecting: false, mailCancelling: false, mailNotice: '', mailSelectedId: '', mailThreadLoading: false,
   startup: null, startupError: '', updates: null, updateError: '', updateChecking: false,
   financeCurrent: null, financePrevious: null, financeNext: null, financeOverview: null, financeMonth: null, financeRange: 'month', financeCategory: '',
-  financeLoading: false, financeError: '', resumeFolder: '', lastSearch: null };
+  financeLoading: false, financeError: '', assistant: { configured: false, draft: '', busy: false, turns: [] }, resumeFolder: '', lastSearch: null };
 
 async function checkKitoUpdates({manual=false}={}) {
   if(!window.wndWindow?.checkUpdates || state.updateChecking)return;
@@ -123,7 +123,7 @@ if (window.wndWindow) {
 const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',health:'Saúde',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
 const moduleLabels = {health:'Saúde',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
 // Fontes de vagas aceitas pelo backend (job-preferences.mjs → JOB_SOURCE_IDS).
-const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional'],['himalayas','Himalayas','Remoto, busca pelas suas palavras-chave'],['weworkremotely','We Work Remotely','Remoto, design, marketing e tecnologia'],['workingnomads','Working Nomads','Remoto, áreas variadas']];
+const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional'],['himalayas','Himalayas','Remoto, busca pelas suas palavras-chave'],['weworkremotely','We Work Remotely','Remoto, design, marketing e tecnologia'],['workingnomads','Working Nomads','Remoto, áreas variadas'],['remotar','Remotar','Vagas remotas e híbridas do Brasil']];
 const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
 // Aparência e cor de destaque são escolhas separadas, como nos Ajustes do sistema.
 const themes = {
@@ -343,6 +343,7 @@ async function load({silent=false,forceRender=false}={}) {
     previous:`/api/finance/overview?month=${shiftMonth(currentMonth,-1)}`,
     next:`/api/finance/overview?month=${shiftMonth(currentMonth,1)}`,
     ...(selectedMonth!==currentMonth?{financeSelected:`/api/finance/overview?month=${selectedMonth}`}:{})};
+  requests.assistant='/api/finance/assistant';
   const keys=Object.keys(requests);
   const settled=await Promise.allSettled(keys.map(key=>api(requests[key])));
   if(requestId!==loadRequestId)return false;
@@ -356,6 +357,7 @@ async function load({silent=false,forceRender=false}={}) {
   if(activityResult.status==='fulfilled')state.activity=activityResult.value;
   if(bankResult.status==='fulfilled')state.banking=bankResult.value;
   state.bankLoadError=bankResult.status==='rejected';
+  if(result.assistant.status==='fulfilled')state.assistant.configured=result.assistant.value.configured;
   if(previousResult.status==='fulfilled')state.financePrevious=previousResult.value;
   if(nextResult.status==='fulfilled')state.financeNext=nextResult.value;
   if(financeResult.status==='fulfilled'){state.financeCurrent=financeResult.value;state.financeError='';}
@@ -562,6 +564,7 @@ function render(){
   const entering=lastRenderedView!==state.view;
   main.dataset.view=chosen?'space':state.view;
   main.innerHTML=chosen?spaceView(chosen):views[state.view]();
+  if(state.view==='finance')mountAssistantActor();
   if(state.view==='health'){const m=healthMeasures();window.kitoMascot?.mount($('.mascot-holder',main),m.height,m.weight);}
   // Larguras proporcionais via propriedade CSS (a CSP não permite style="" no HTML gerado).
   main.querySelectorAll('[data-flow]').forEach(el=>el.style.setProperty('--flow',`${Math.max(0,Math.min(100,Number(el.dataset.flow)||0))}%`));
@@ -1483,6 +1486,70 @@ function financeMovementRow(m){
     :`<button type="button" class="quiet-icon" data-action="edit-bank-category" data-id="${escapeHTML(m.id)}" aria-label="Alterar categoria de ${escapeHTML(m.description)}" title="Corrigir categoria">${icon('settings',16)}</button>`;
   return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):' · Manual'}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
 }
+// Assistente: o histórico fica só na memória da janela e some ao fechar o Kito.
+const ASSISTANT_CHIPS=['No que gastei mais?','Onde posso economizar?','Dá para investir R$ 200 este mês?'];
+// Com os valores ocultos, as respostas também escondem as quantias.
+const assistantText=value=>escapeHTML(hideBalances?String(value).replace(/R\$\s?[\d.]+(,\d{2})?/g,'••••••'):value);
+function assistantMarkup(){
+  const a=state.assistant;
+  const turns=a.turns.map(t=>`<div class="assistant-turn">
+      <p class="assistant-question">${assistantText(t.question)}</p>
+      <p class="assistant-answer ${t.error?'is-error':''}">${t.pending?'Pensando…':assistantText(t.error||t.answer.slice(0,t.shown??t.answer.length))}</p>
+    </div>`).join('');
+  return `<section class="panel finance-assistant" aria-label="Assistente financeiro">
+    ${cardHeading('Pergunte ao Kito',button(a.configured?'Chave da IA':'Conectar IA grátis','add-ai-key','settings','button outline'))}
+    <div class="assistant-stage" aria-hidden="true"></div>
+    ${turns?`<div class="assistant-log" role="log" aria-live="polite">${turns}</div>`:`<p class="finance-empty-line">${a.configured?'Pergunte sobre os seus gastos ou conte um investimento que você quer fazer.':'Sem a IA, o Kito já responde no que você gastou mais. Conecte a IA grátis para pedir opinião e dicas.'}</p>`}
+    <div class="assistant-chips">${ASSISTANT_CHIPS.map(q=>`<button type="button" class="assistant-chip" data-action="assistant-ask" data-value="${escapeHTML(q)}" ${a.busy?'disabled':''}>${escapeHTML(q)}</button>`).join('')}</div>
+    <form class="assistant-form" data-form="assistant">
+      <input id="assistant-question" name="question" type="text" maxlength="400" required autocomplete="off" aria-label="Sua pergunta sobre finanças" placeholder="Ex.: vale a pena colocar R$ 500 no Tesouro?" value="${escapeHTML(a.draft)}">
+      <button type="submit" class="button primary" ${a.busy?'disabled':''}>Perguntar</button>
+    </form>
+  </section>`;
+}
+let assistantActor=null;
+function mountAssistantActor(){
+  if(!window.kitoActor)return;
+  assistantActor=assistantActor||window.kitoActor.create({size:92,label:'Kito, o assistente'});
+  assistantActor.mount($('.assistant-stage'));
+}
+const scrollAssistantLog=()=>{const log=$('.assistant-log');if(log)log.scrollTop=log.scrollHeight;};
+// Mostra a resposta aos poucos enquanto o Kito fala. Sem animação, aparece inteira.
+async function typeAnswer(turn){
+  const full=turn.answer.length;
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){turn.shown=full;return;}
+  assistantActor?.talk(Math.min(5000,full*26+300));
+  turn.shown=0;
+  while(turn.shown<full){
+    turn.shown=Math.min(full,turn.shown+2);
+    const node=$('.assistant-log .assistant-turn:last-child .assistant-answer');
+    if(!node||state.view!=='finance'){turn.shown=full;return;}
+    node.textContent=hideBalances?String(turn.answer.slice(0,turn.shown)).replace(/R\$\s?[\d.]+(,\d{2})?/g,'••••••'):turn.answer.slice(0,turn.shown);
+    scrollAssistantLog();
+    await new Promise(resolve=>setTimeout(resolve,22));
+  }
+}
+async function askKito(question){
+  const a=state.assistant;
+  const text=String(question||'').trim();
+  if(!text||a.busy)return;
+  const turn={question:text,pending:true};
+  a.busy=true;a.draft='';a.turns=[...a.turns.slice(-2),turn];render();scrollAssistantLog();
+  assistantActor?.mode('think');
+  try{
+    const result=await api('/api/finance/assistant',{question:text,month:state.financeMonth||localDay().slice(0,7)});
+    turn.answer=result.answer;
+  }catch(error){
+    turn.error=error.message;a.draft=text;
+  }
+  turn.pending=false;a.busy=false;
+  assistantActor?.mode('idle');
+  if(turn.answer)turn.shown=0;
+  if(state.view==='finance'){render();scrollAssistantLog();}
+  if(turn.error){assistantActor?.shake();return;}
+  assistantActor?.hop();
+  await typeAnswer(turn);
+}
 function financeView(){
   const ov=state.financeOverview;
   const bank=state.banking||{configured:false,items:[],accounts:[],transactions:[],balanceCents:null};
@@ -1640,7 +1707,7 @@ function financeView(){
       </article>`).join('')}</div>`:''}
       ${bankMovements}`}
   </section>`;
-  return `${heading}${toolbar}${alerts.join('')}${summary}
+  return `${heading}${toolbar}${alerts.join('')}${summary}${assistantMarkup()}
     <div class="finance-grid">
       <div class="finance-col">${where}${budgetsMarkup}</div>
       <div class="finance-col">${trendPanel}${from}${biggest}</div>
@@ -1685,7 +1752,7 @@ function settingsView(){
     <p class="panel-description">Personalize a triagem de novas oportunidades importadas. Alterar estes critérios não remove vagas existentes.</p>
     <form data-form="job-preferences" class="job-preferences-form">
       <div class="job-preferences-grid">
-        <label class="form-field"><span>Áreas e palavras-chave</span><textarea name="keywords" rows="2" maxlength="750" placeholder="Ex.: design, desenvolvimento, marketing">${escapeHTML(prefs.keywords)}</textarea><small>Separe os termos por vírgula. Deixe vazio para considerar qualquer área.</small></label>
+        <label class="form-field"><span>Áreas e palavras-chave</span><textarea name="keywords" rows="2" maxlength="750" placeholder="Ex.: design, desenvolvimento, marketing">${escapeHTML(prefs.keywords)}</textarea><small>Separe os termos por vírgula; o primeiro é sua área principal. Deixe vazio para considerar qualquer área.</small></label>
         <label class="form-field"><span>Termos a evitar</span><textarea name="excluded_terms" rows="2" maxlength="750" placeholder="Ex.: vendas, atendimento">${escapeHTML(prefs.excluded_terms)}</textarea><small>Vagas com esses termos serão ignoradas.</small></label>
         <label class="form-field"><span>Cidades ou regiões aceitas</span><input type="text" name="localities" maxlength="750" value="${escapeHTML(prefs.localities)}" placeholder="Ex.: Recife, Pernambuco"><small>Deixe vazio para aceitar oportunidades de qualquer região.</small></label>
         <label class="form-field"><span>Pontuação mínima</span><input type="number" name="min_score" min="0" max="100" step="1" required value="${prefs.min_score}"><small>Entre 0 e 100. Um valor menor permite mais resultados.</small></label>
@@ -1838,6 +1905,12 @@ function addDialog(kind, data=null){
     title='Acesso à API Pluggy';
     content=window.wndBank?`<p class="bank-dialog-help">No Dashboard Pluggy, abra sua aplicação e copie as credenciais da API. Elas ficam protegidas no armazenamento do Windows.</p>${field('Client ID','clientId','Client ID da aplicação','text',true,'maxlength="200" autocomplete="off" spellcheck="false"')}${field('Client Secret','clientSecret','Client Secret da aplicação','password',true,'maxlength="500" autocomplete="new-password" spellcheck="false"')}${state.banking?.configured?'<button type="button" class="bank-clear-button" data-action="clear-bank-credentials">Excluir credenciais salvas neste computador</button>':''}`:'<p class="bank-dialog-help">No modo navegador, configure PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET nas variáveis de ambiente do servidor e reinicie-o. Abra a versão Windows para armazená-las com a proteção do sistema.</p>';
   }
+  if(kind==='ai-key'){
+    title='IA grátis com o Groq';
+    content=`<p class="bank-dialog-help">1. Crie sua conta grátis e uma chave em <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a>.<br>2. Cole a chave aqui. Ela fica protegida no Windows.</p>
+      <p class="bank-dialog-help">Ao perguntar, vão para o Groq a sua pergunta e os totais do mês: entradas, saídas, saldo, contas e categorias. Nomes de pessoas, lojas, bancos e dados de conta não são enviados. Não escreva dados pessoais na pergunta. É preciso ter 18 anos ou mais, e as respostas não são recomendação profissional.</p>
+      ${window.wndAssistant?`${field('Chave do Groq','key','gsk_...','password',true,'maxlength="200" autocomplete="new-password" spellcheck="false"')}${state.assistant.configured?'<button type="button" class="button subtle" data-action="clear-ai-key">Excluir chave salva</button>':''}`:'<p class="bank-dialog-help">Na versão web, defina GROQ_API_KEY no ambiente do servidor e reinicie-o.</p>'}`;
+  }
   if(kind==='bank-item'){
     title='Adicionar conexão bancária';
     content=`<p class="bank-dialog-help">No Dashboard Pluggy, acesse sua aplicação → Demo → Itens Conectados. Copie o identificador da conexão desejada.</p>${field('itemId','itemId','xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx','text',true,'maxlength="36" autocomplete="off" spellcheck="false"')}`;
@@ -1860,7 +1933,7 @@ function addDialog(kind, data=null){
     if(!spaceForView())return;
     title='Adicionar bloco';content=`<label class="form-field"><span>Tipo de bloco</span><select name="kind" id="block-kind"><option value="note">Nota</option><option value="check">Checklist</option><option value="link">Link</option></select></label>${field('Título','title','Dê um nome ao bloco','text',true,'maxlength="180"')}<label class="form-field"><span>Descrição (opcional)</span><textarea name="content" rows="4" maxlength="12000" placeholder="Anotações e detalhes"></textarea></label><label class="form-field block-url-field" hidden><span>Link completo</span><input name="url" placeholder="https://..." type="url"></label>`;
   }
-  openDialog(title,kind.startsWith('bank-')?'OPEN FINANCE':kind==='finance-edit'||kind==='budget'?'FINANÇAS':'ADICIONAR',`<form data-form="${kind}" ${kind==='finance-edit'?`data-id="${escapeHTML(data.id)}"`:''} class="dialog-form">${content}${kind==='bank-credentials'&&!window.wndBank?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
+  openDialog(title,kind==='ai-key'?'ASSISTENTE':kind.startsWith('bank-')?'OPEN FINANCE':kind==='finance-edit'||kind==='budget'?'FINANÇAS':'ADICIONAR',`<form data-form="${kind}" ${kind==='finance-edit'?`data-id="${escapeHTML(data.id)}"`:''} class="dialog-form">${content}${(kind==='bank-credentials'&&!window.wndBank)||(kind==='ai-key'&&!window.wndAssistant)?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
   if(kind==='space-item')$('#block-kind').dispatchEvent(new Event('change',{bubbles:true}));
 }
 // Etapa da candidatura enviada e situação da cobrança, no detalhe da vaga.
@@ -1904,7 +1977,7 @@ function jobDetail(id){
   const languageBar=editable?`<div class="letter-language ${mismatch?'is-mismatch':''}">${icon(mismatch?'spark':'note',15)}<span>${mismatch?`O anúncio está em ${j.job_language==='en'?'inglês':'português'}, e a apresentação em ${j.letter_language==='en'?'inglês':'português'}.`:`Apresentação em ${j.letter_language==='en'?'inglês':'português'}.`}</span><button type="button" class="${mismatch?'button primary small-button':'auto-search-action'}" data-action="letter-language" data-id="${j.id}" data-language="${otherLanguage}">Gerar em ${otherLanguage==='en'?'inglês':'português'}</button></div>`:'';
   const form=editable?`<form data-form="opportunity" data-id="${j.id}" class="dialog-form job-form">${languageBar}<label class="form-field"><span>Apresentação personalizada</span><textarea rows="8" name="cover_letter" placeholder="Apresentação a ser revisada antes de aprovar">${escapeHTML(j.cover_letter)}</textarea></label><div class="two-fields">${field('Assunto do e-mail','subject','','text',false,`value="${escapeHTML(j.subject)}"`)}${field('Destinatário (se envio por e-mail)','recipient','','email',false,`value="${escapeHTML(j.recipient)}"`)}</div>${recipientNote}<label class="form-field"><span>Currículo</span><input name="resume_path" type="text" placeholder="curriculo.pdf" value="${escapeHTML(j.resume_outside_folder?j.resume_path:(j.resume_name||j.resume_path||''))}"><small>${resumeHelp}</small></label><label class="form-field"><span>Ajustes no currículo</span><textarea rows="2" name="resume_notes">${escapeHTML(j.resume_notes)}</textarea></label><div class="form-actions split-actions"><div><button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar</button>${deleteAction}</div><div><button class="button outline" type="submit">Salvar alterações</button><button class="button primary" type="button" data-action="approve-job" data-id="${j.id}">${icon('check',16)} Aprovar</button></div></div></form>`:`<section class="read-only-letter"><h3>Apresentação preparada</h3><p>${j.cover_letter?escapeHTML(j.cover_letter).replaceAll('\n','<br>'):'Nenhuma apresentação cadastrada.'}</p>${j.resume_name||j.resume_path?`<div class="spec-row"><span>Currículo</span><strong>${text(j.resume_name||j.resume_path)}</strong></div>`:''}${j.channel==='email'&&j.recipient?`<div class="spec-row"><span>Destinatário</span><strong>${text(j.recipient)}</strong></div>`:''}</section><div class="form-actions">${j.status==='approved'?button('Preparar arquivos','packet-job','download'):''}${canReject?`<button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar vaga</button>`:''}${!['submitting','submitted'].includes(j.status)?deleteAction:''}<button class="button outline" data-action="close-dialog">Fechar</button></div>`;
   const links=`<div class="job-links">${sourceUrl?`<a href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer">Anúncio original ${icon('external',14)}</a>`:''}${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" target="_blank" rel="noopener noreferrer" class="${j.channel==='email'?'':'job-apply-link'}">${j.channel==='email'?'Página da oportunidade':'Candidatar-se no site'} ${icon('external',14)}</a>`:''}</div>`;
-  const disclaimer=j.channel==='email'?'Ao aprovar, você confirma destinatário e anexo. Depois disso o Gmail conectado envia a apresentação e o currículo. Se estiver desconectado, a candidatura fica na fila.':'Após aprovação, use o link de inscrição para enviar sua candidatura pelo site da vaga.';
+  const disclaimer=j.channel==='email'?'Ao aprovar, você confirma destinatário e anexo. Depois disso o Gmail conectado envia a apresentação e o currículo. Se estiver desconectado, a candidatura fica na fila.':'Ao aprovar, o Kito copia sua apresentação e abre a inscrição no site da vaga. Cole o texto e envie por lá.';
   openDialog(j.title.toString(),`${j.company} · ${j.status==='submitted'&&j.stage?stageLabel(j.stage):statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status,j.stage)}${links}</div>${j.status==='submitted'?stageMarkup(j):''}${j.status==='needs_action'&&j.channel!=='email'?`<div class="job-apply-steps">${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} 1. Abrir inscrição</a>`:''}<button type="button" class="button outline" data-action="mark-applied" data-id="${j.id}">${icon('check',16)} 2. Já me candidatei</button></div>`:j.status==='needs_action'&&applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} Abrir inscrição</a>`:''}${why}<div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${j.requirements?`<section class="job-description"><h3>Requisitos</h3><p>${text(j.requirements)}</p></section>`:''}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes)}</div>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
   $('#dialog').dataset.jobId=id;
 }
@@ -2223,6 +2296,12 @@ document.addEventListener('click',async event=>{
     if(!await confirmKito('Remover esta refeição?'))return;
     await api(`/api/health/meals/${target.dataset.id}/delete`,{});await load();toast('Refeição removida.');
   });
+  if(action==='assistant-ask')return askKito(target.dataset.value);
+  if(action==='clear-ai-key')return withBusy(target,async()=>{
+    if(!window.wndAssistant||!await confirmKito('Excluir a chave do Groq guardada neste computador?'))return;
+    await window.wndAssistant.clearKey();
+    closeDialog();await load();toast('Chave excluída.');
+  });
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
   if(action==='edit-space')return addDialog('space-edit');
@@ -2349,13 +2428,22 @@ document.addEventListener('click',async event=>{
       const job=state.jobs.find(item=>item.id===id);
       const form=$('[data-form="opportunity"]');
       const values=form?Object.fromEntries(new FormData(form)):{};
+      // Inscrição pelo site: a apresentação é copiada já no clique e a página abre depois de aprovada.
+      const bySite=job&&job.channel!=='email'&&!job.requires_recipient_confirmation;
+      const copied=bySite?Promise.resolve().then(()=>navigator.clipboard.writeText(values.cover_letter??job.cover_letter)).then(()=>true,()=>false):null;
       if(job?.channel==='email'||job?.requires_recipient_confirmation){
         // Envio por e-mail exige revisar destinatário e anexo; a confirmação vai junto com a edição.
         if(!await confirmEmailApplication(job,values))return;
         await api(`/api/opportunities/${id}/edit`,{...values,confirm_recipient:true});
       }else if(form)await api(`/api/opportunities/${id}/edit`,values);
       const response=await api(`/api/opportunities/${id}/approve`,{});
-      toast(response.message||'Oportunidade aprovada.',response.item?.status==='failed'?'error':undefined);
+      let message=response.message||'Oportunidade aprovada.';
+      if(bySite&&response.item?.status==='needs_action'){
+        const page=String(job.application_url||'');
+        if(/^https?:/i.test(page))window.open(page,'_blank','noopener,noreferrer');
+        message=await copied?'Aprovada. Abri a inscrição e copiei sua apresentação: cole com Ctrl+V.':'Aprovada. Abri a inscrição; copie a apresentação nesta tela.';
+      }
+      toast(message,response.item?.status==='failed'?'error':undefined);
       closeDialog();await load();
       if(response.item?.status==='needs_action')jobDetail(id);
       return;
@@ -2444,6 +2532,7 @@ document.addEventListener('change',async e=>{
 });
 document.addEventListener('input',e=>{
   if(e.target.dataset.health)setHealthMeasure(e.target.dataset.health,Number(e.target.value));
+  if(e.target.id==='assistant-question')state.assistant.draft=e.target.value;
   if(e.target.id==='job-search'){state.jobSearch=e.target.value;updateJobResults();}
   if(e.target.id==='bank-search'){state.bankSearch=e.target.value;updateBankResults();}
   if(e.target.id==='mail-search'){
@@ -2462,6 +2551,7 @@ document.addEventListener('toggle',e=>{
 },true);
 document.addEventListener('submit',async e=>{
   const form=e.target.closest('form[data-form]');if(!form)return;e.preventDefault();const submit=$('button[type="submit"]',form);
+  if(form.dataset.form==='assistant')return askKito(new FormData(form).get('question'));
   await withBusy(submit,async()=>{
     const kind=form.dataset.form,values=Object.fromEntries(new FormData(form).entries());
     let destination=null;
@@ -2491,6 +2581,12 @@ document.addEventListener('submit',async e=>{
       if(!window.wndBank)throw Error('Salve as credenciais no aplicativo Windows.');
       await window.wndBank.saveCredentials(values.clientId,values.clientSecret);
       closeDialog();toast('Credenciais guardadas no Windows.');
+    }else if(kind==='ai-key'){
+      if(!window.wndAssistant)throw Error('Salve a chave no aplicativo Windows.');
+      // O IPC do Electron prefixa o erro; mostramos só a mensagem do Kito.
+      try{await window.wndAssistant.saveKey(values.key.trim());}
+      catch(error){throw Error(error.message.replace(/^Error invoking remote method '[^']+': (\w*Error: )?/,''));}
+      closeDialog();await load();toast('IA conectada.');
     }else if(kind==='bank-item'){
       await api('/api/banking/items',{itemId:values.itemId.trim()});
       closeDialog();toast('Conexão cadastrada. Agora sincronize os bancos.');
@@ -2565,11 +2661,12 @@ load().then(()=>{
   // load() já desenhou; zera para a entrada animada não ser cortada por este segundo desenho.
   lastRenderedView=null;
   navigate(state.view);
+  window.kitoSplash?.finish();
   // Primeira vez: entrevista inicial (public/onboarding.js).
   if(state.hub?.profile&&!state.hub.profile.onboarded)window.kitoOnboarding?.open();
   refreshMail().catch(()=>{});
   refreshVisibleData().catch(()=>{});
-}).catch(err=>{main.innerHTML=empty('Não foi possível abrir o Kito',escapeHTML(err.message));toast(err.message,'error');});
+}).catch(err=>{main.innerHTML=empty('Não foi possível abrir o Kito',escapeHTML(err.message));toast(err.message,'error');window.kitoSplash?.finish();});
 function updatePCMetrics(){
   const p=state.pc;
   if(!p||state.view!=='pc')return;

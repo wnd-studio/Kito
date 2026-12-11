@@ -7,6 +7,7 @@ import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconci
 import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
+import { askAssistant, assistantStatus, AssistantError } from './finance-assistant.mjs';
 import { searchJobs } from './job-search.mjs';
 import { followUpDraft, coverLetter, looksEnglish } from './application-prep.mjs';
 import { resolveJobPreferences } from './job-preferences.mjs';
@@ -131,7 +132,8 @@ const assets = new Map([
   ['/kito.css',['kito.css','text/css; charset=utf-8']],
   ['/app.js',['app.js','text/javascript; charset=utf-8']],
   ['/onboarding.js',['onboarding.js','text/javascript; charset=utf-8']],
-  ['/mascot.js',['mascot.js','text/javascript; charset=utf-8']]
+  ['/mascot.js',['mascot.js','text/javascript; charset=utf-8']],
+  ['/kito-actor.js',['kito-actor.js','text/javascript; charset=utf-8']]
 ]);
 function json(res,code,body) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
@@ -151,7 +153,7 @@ function unauthorizedPage(res) {
 // Erros de validação do próprio Kito são mensagens para o usuário. Falhas inesperadas
 // (SQLite, rede, bugs) recebem resposta genérica e o detalhe fica só no console.
 function errorResponse(error) {
-  if (error instanceof PluggyError) return [error.status, error.message];
+  if (error instanceof PluggyError || error instanceof AssistantError) return [error.status, error.message];
   if (error instanceof RequestError) return [400, error.message];
   if (error?.code === 'ERR_INVALID_URL') return [400, 'Link inválido.'];
   if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return [504, 'O serviço externo demorou para responder. Tente novamente.'];
@@ -247,6 +249,7 @@ const server=http.createServer(async(req,res)=>{
     if (req.method==='GET' && url.pathname==='/api/pc') return json(res,200,getPc());
     if (req.method==='GET' && url.pathname==='/api/banking') return json(res,200,bankSnapshot(url.searchParams.get('month')||undefined));
     if (req.method==='GET' && url.pathname==='/api/finance/overview') return json(res,200,financeSnapshot(url.searchParams.get('month')||undefined));
+    if (req.method==='GET' && url.pathname==='/api/finance/assistant') return json(res,200,assistantStatus());
     if (req.method==='GET' && url.pathname==='/api/finance/budgets') return json(res,200,{budgets:getFinanceBudgets()});
     if (req.method==='GET' && url.pathname==='/api/mail/status') return json(res,200,mailStatus());
     if (req.method==='GET' && url.pathname==='/api/mail/inbox') return json(res,200,{threads:await requireGmail().inbox(20)});
@@ -291,6 +294,11 @@ const server=http.createServer(async(req,res)=>{
       if(url.pathname==='/api/tasks')return json(res,200,{ok:true,...addTask(data)});
       if(url.pathname==='/api/routines')return json(res,200,{ok:true,...addRoutine(data)});
       if(url.pathname==='/api/transactions')return json(res,200,{ok:true,...addTransaction(data)});
+      if(url.pathname==='/api/finance/assistant'){
+        // Os números saem do banco local; o que o cliente mandar além da pergunta e do mês é ignorado.
+        const month=data.month?String(data.month):undefined;
+        return json(res,200,await askAssistant({question:data.question,overview:financeSnapshot(month),balanceCents:bankSnapshot(month).balanceCents}));
+      }
       if(url.pathname==='/api/finance/bills')return json(res,200,{ok:true,...addFinanceBill(data)});
       if(url.pathname==='/api/finance/budgets')return json(res,200,{ok:true,budget:setFinanceBudget(data)});
       if(url.pathname==='/api/finance/budgets/remove')return json(res,200,{ok:true,...deleteFinanceBudget(data.category)});

@@ -8,9 +8,9 @@ export const fold = text => String(text ?? '').normalize('NFD').replace(/[̀-ͯ]
 
 const GROUPS = [
   ['motion', 'motion design', 'motion designer', 'motion graphics', 'animador', 'animadora', 'animator', 'animacao', 'animation', 'after effects'],
-  ['editor de video', 'edicao de video', 'video editor', 'video editing', 'videomaker', 'video maker', 'filmmaker', 'editor audiovisual', 'pos-producao', 'pos producao', 'post-production', 'post production', 'video producer', 'produtor de video', 'premiere'],
+  ['editor de video', 'edicao de video', 'video editor', 'video editing', 'videomaker', 'video maker', 'filmmaker', 'editor audiovisual', 'pos-producao', 'pos producao', 'post-production', 'post production', 'video producer', 'produtor de video', 'premiere pro', 'editor de criativos', 'editor de vsl', 'editor de reels', 'editor de motion'],
   ['audiovisual', 'videomaker', 'filmmaker', 'producao audiovisual', 'video producer'],
-  ['design', 'designer', 'designer grafico', 'graphic designer', 'graphic design', 'visual designer', 'diretor de arte', 'art director'],
+  ['designer grafico', 'design grafico', 'graphic designer', 'graphic design', 'visual designer', 'diretor de arte', 'art director'],
   ['ux', 'ui', 'ux designer', 'ui designer', 'product designer', 'designer de produto', 'ux/ui', 'ui/ux'],
   ['reels', 'shorts', 'tiktok', 'short-form', 'short form', 'social video'],
   ['blender', '3d artist', '3d designer', 'artista 3d', 'modelador 3d', '3d generalist', '3d animator'],
@@ -27,6 +27,27 @@ const GROUPS = [
   ['dados', 'data analyst', 'analista de dados', 'data scientist', 'cientista de dados']
 ];
 const FOLDED = GROUPS.map(group => group.map(fold));
+// Termo amplo abre para os específicos, nunca o contrário: quem escolhe "designer
+// gráfico" não quer todo "Product Designer" ou "Design Engineer".
+const BROAD = { design: 'designer grafico', designer: 'designer grafico' };
+// Como cada área costuma ser anunciada em inglês (ou no cargo completo), para as fontes com busca.
+const SEARCH_ALIASES = {
+  motion: 'motion designer', 'motion design': 'motion designer', 'editor de video': 'video editor',
+  'edicao de video': 'video editor', 'designer grafico': 'graphic designer', ilustrador: 'illustrator',
+  animador: 'animator', redator: 'copywriter'
+};
+
+// Consultas enviadas às fontes com busca: os termos do usuário e seus equivalentes.
+export function searchQueries(terms, limit = 8) {
+  const result = [];
+  const seen = new Set();
+  const push = term => {
+    if (term && !seen.has(fold(term)) && result.length < limit) { seen.add(fold(term)); result.push(term); }
+  };
+  terms.slice(0, 6).forEach(push);
+  terms.forEach(term => push(SEARCH_ALIASES[fold(term)]));
+  return result;
+}
 const MAX_TERMS = 80;
 
 // Devolve [{ term, label }]: term já normalizado para busca; label é o termo que o
@@ -42,7 +63,8 @@ export function expandKeywords(terms) {
   for (const label of terms) push(fold(label), label);
   for (const label of terms) {
     const term = fold(label);
-    for (const group of FOLDED) if (group.includes(term)) group.forEach(member => push(member, label));
+    const key = BROAD[term] || term;
+    for (const group of FOLDED) if (group.includes(key)) group.forEach(member => push(member, label));
   }
   return result;
 }

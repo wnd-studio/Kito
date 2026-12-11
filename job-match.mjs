@@ -5,15 +5,29 @@ import { expandKeywords, fold } from './job-terms.mjs';
 
 export { fold };
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// O termo precisa começar uma palavra ("motion" não casa com "promotion").
 // Palavras curtas ("ux", "ui") só contam como palavra inteira.
 export function containsTerm(text, term) {
   if (!term) return false;
-  if (term.length <= 3) return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`).test(text);
-  return text.includes(term);
+  const end = term.length <= 3 ? '(?:$|[^a-z0-9])' : '';
+  return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}${end}`).test(text);
 }
+
+// Anúncios que citam a área mas não são trabalho na profissão.
+const JUNK_TITLE = /\b(ai (?:trainer|training|tutor|evaluator)|(?:animation|video|design|motion) expert|data annotat\w*|annotator|banco de talentos|talent (?:pool|community)|motion (?:planning|control)|virtual assistant|assistente virtual|macbook expert|gravador\S* de videos?)(?![a-z0-9])/;
+const JUNK_TEXT = /\b(commission[- ]only|somente (?:por )?comissao|apenas (?:por )?comissao|unpaid (?:trial|test)|teste nao remunerado|train(?:ing)? (?:frontier |next[- ]generation )?ai (?:models?|systems?)|ai training data|treinar modelos de ia)\b/;
+export const isJunk = (title, text = '') => JUNK_TITLE.test(fold(title)) || JUNK_TEXT.test(fold(text));
+
+// Freelance, contrato ou PJ, lido do tipo de contratação, do cargo e das etiquetas.
+const FLEXIBLE = /\b(freela(?:ncer?)?|contract(?:or)?|contrato|pj|temporar\w*|part[- ]time|meio periodo|hourly|por projeto|project[- ]based)\b/;
+// Ferramentas da área: quanto mais o anúncio pede, mais ele combina.
+const TOOLS = ['after effects', 'premiere', 'blender', 'cinema 4d', 'davinci', 'photoshop', 'illustrator', 'motion graphics', '3d', 'storyboard'];
 
 const SENIOR = /\b(senior|sr|lead|head|principal|staff|diretor|director|gerente|coordenador|manager)\b/;
 const JUNIOR = /estagi(?:o|ari[oa])|intern|junior|jr\b|assistente|trainee|entry.level/;
+// Níveis listados pela fonte (ex.: "Full Time, Mid-level, Senior").
+const HIGH_LEVEL = /\b(senior|lead|manager|director|executive)\b/;
+const OPEN_LEVEL = /\b(entry|junior|mid|pleno|intern|estagio)/;
 const RESTRICTED_REGION = /(?:\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b.{0,30}\b(?:only|exclusiv[oa]?|somente)\b|\b(?:only|exclusiv[oa]?|somente)\b.{0,30}\b(?:us|usa|united states|canada|uk|united kingdom|europe|emea)\b|must (?:be based|reside|live) in (?:the )?(?:us|usa|united states|canada|uk|united kingdom|europe|emea))/;
 const MAX_POSTING_AGE = 60 * 86400000;
 
@@ -55,7 +69,8 @@ export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFE
   const localities = searchTerms(preferences.localities).map(fold);
   const excludedHit = excluded.find(term => containsTerm(text, term));
   if (excludedHit) return reject(`Termo excluído nas suas preferências (${excludedHit}).`);
-  if (preferences.exclude_senior && SENIOR.test(title)) {
+  if (keywords.length && isJunk(title, text)) return reject('Anúncio genérico ou fora do trabalho na área');
+  if (preferences.exclude_senior && (SENIOR.test(title) || (HIGH_LEVEL.test(contract) && !OPEN_LEVEL.test(contract)))) {
     return reject('Cargo de liderança ou senioridade incompatível.');
   }
   if (preferences.exclude_unpaid && /\b(unpaid|voluntari[oa]|nao remunerad[oa])\b/.test(`${contract} ${fold(item.compensation)}`)) {
@@ -81,16 +96,22 @@ export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFE
     return reject('Vaga presencial ou híbrida fora das regiões escolhidas.');
   }
 
-  const role = keywords.length ? (matchedInTitle.length ? 34 : 26) : 28;
-  const skills = Math.min(40, role + Math.min(3, matchedInText.length) * 2);
+  // Cargo no título vale muito mais que uma menção solta na descrição.
+  // A primeira área das preferências é a principal e vem na frente das demais.
+  const main = expanded.length && matchedInTitle.some(term => expanded.find(entry => entry.term === term)?.label === expanded[0].label);
+  const role = keywords.length ? (main ? 30 : matchedInTitle.length ? 22 : 12) : 22;
+  const tools = TOOLS.filter(tool => containsTerm(text, tool)).length;
+  const skills = role + Math.min(3, tools) * 5;
+  const flexible = FLEXIBLE.test(`${title} ${contract} ${tags}`);
+  const contractPoints = flexible ? 10 : 4;
   const junior = JUNIOR.test(`${title} ${contract}`);
-  const seniority = junior ? 20 : 14;
-  const geography = remote || local ? 15 : 10;
-  const paid = /\b(r\$|us\$|usd|eur|euro|brl|salario|bolsa)\s*[\d.,]+/i.test(fold(item.compensation));
-  const pay = paid ? 10 : 5;
+  const seniority = junior ? 10 : 8;
+  const geography = remote || local ? 12 : 8;
+  const paid = /(?:r\$|us\$|usd|eur|euro|brl|salario|bolsa|€|£)\s*[\d.,]+/i.test(fold(item.compensation));
+  const pay = paid ? 8 : 4;
   const freshness = postingAge !== null ? postingAge : verificationAge;
-  const recency = freshness <= 3 * 86400000 ? 15 : freshness <= 14 * 86400000 ? 12 : 9;
-  const calculatedScore = skills + seniority + geography + pay + recency;
+  const recency = freshness <= 3 * 86400000 ? 15 : freshness <= 14 * 86400000 ? 12 : 8;
+  const calculatedScore = skills + contractPoints + seniority + geography + pay + recency;
   const statedScore = item.match_score === undefined || item.match_score === null ? null : Number(item.match_score);
   if (statedScore !== null && (!Number.isInteger(statedScore) || statedScore < 0 || statedScore > 100)) {
     return reject('Pontuação declarada inválida.');
@@ -107,12 +128,13 @@ export function assessJob(item, at = new Date(), preferences = DEFAULT_JOB_PREFE
   if (titleLabels.length) highlights.push(`Cargo cita ${titleLabels.slice(0, 3).join(', ')}`);
   const extraMatches = textLabels.filter(label => !titleLabels.includes(label));
   if (extraMatches.length) highlights.push(`Descrição menciona ${extraMatches.slice(0, 4).join(', ')}`);
+  if (flexible) highlights.push('Freelance ou contrato');
   if (remote) highlights.push('Trabalho remoto');
   else if (local) highlights.push('Na região escolhida');
   if (junior) highlights.push('Nível de entrada ou estágio');
   if (paid) highlights.push('Remuneração informada');
   if (postingAge !== null && postingAge <= 3 * 86400000) highlights.push('Publicada nos últimos 3 dias');
-  const breakdown = { role: skills, seniority, geography, pay, recency };
+  const breakdown = { role: skills, contract: contractPoints, seniority, geography, pay, recency };
   if (score < preferences.min_score) {
     return reject(`Aderência abaixo de ${preferences.min_score}/100.`, { score, highlights, breakdown, matched_keywords: textLabels });
   }

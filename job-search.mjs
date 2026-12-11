@@ -1,6 +1,6 @@
-import { ingest, startRun, finishRun } from './core.mjs';
+import { findExisting, ingest, startRun, finishRun } from './core.mjs';
 import { getJobPreferences, getProfile } from './hub.mjs';
-import { assessJob, containsTerm, fold, remoteEligible } from './job-match.mjs';
+import { assessJob, containsTerm, fold, isJunk, remoteEligible } from './job-match.mjs';
 import { prepareApplication } from './application-prep.mjs';
 import { resolveJobPreferences, searchTerms } from './job-preferences.mjs';
 import { expandKeywords } from './job-terms.mjs';
@@ -9,6 +9,8 @@ import { SOURCES, USER_AGENT, plainText } from './job-sources/index.mjs';
 const MAX_ADDED_PER_RUN = 25;
 const MAX_VERIFICATIONS_PER_SOURCE = 20;
 const VERIFY_CONCURRENCY = 4;
+// Uma empresa não enche a fila sozinha (há quem publique a mesma vaga dezenas de vezes).
+const MAX_PER_COMPANY = 2;
 const PAGE_TIMEOUT_MS = 10000;
 const ERROR_RETRY_MS = 60_000;
 // Guarda a última consulta de cada fonte. Falhas liberam nova tentativa em pouco tempo.
@@ -72,6 +74,8 @@ export const REASONS = Object.freeze({
   REMOTE_ONLY: 'Presencial (você escolheu só remotas)',
   ONSITE_REGION: 'Presencial fora das suas cidades',
   REPEATED: 'Repetida em outra fonte',
+  JUNK: 'Anúncio genérico ou fora do trabalho na área',
+  COMPANY_LIMIT: 'Já há vagas desta empresa nesta busca',
   SOURCE_LIMIT: 'Limite de conferências por fonte nesta busca',
   RUN_LIMIT: 'Limite de vagas novas por busca',
   UNVERIFIED: 'Anúncio removido ou não confirmado',
@@ -87,6 +91,7 @@ function candidate(job, preferences, keywords, localities, source) {
   const title = fold(job.title);
   const tags = source?.tagMatch ? fold((job.tags || []).join(' | ')).replace(/-/g, ' ') : '';
   if (!keywords.some(term => containsTerm(title, term) || (tags && containsTerm(tags, term)))) return REASONS.OFF_AREA;
+  if (isJunk(job.title, job.description)) return REASONS.JUNK;
   if (job.remote) return remoteEligible(job.location, preferences.remote_eligibility) ? '' : REASONS.REMOTE_REGION;
   if (preferences.remote_only) return REASONS.REMOTE_ONLY;
   // Vagas presenciais só entram quando ficam numa região escolhida.
@@ -158,7 +163,8 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
         return [];
       }
       try {
-        const jobs = await source.list(fetchImpl, { terms: userTerms });
+        const brazil = /\bbra[sz]il\b/i.test(prefs.remote_eligibility);
+        const jobs = await source.list(fetchImpl, { terms: userTerms, brazil });
         lastQueried.set(source.id, { time: at.getTime(), ok: true });
         entry.found = jobs.length;
         return jobs;
@@ -174,37 +180,13 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
       throw Error(`Nenhuma fonte de vagas respondeu. ${queried.map(entry => `${entry.name}: ${entry.error}`).join(' ')}`);
     }
 
-    // Mesma vaga publicada em mais de uma fonte entra uma única vez.
-    const seen = new Set();
-    const queue = [];
-    enabled.forEach((source, index) => {
-      const entry = report[index];
-      let selected = 0;
-      for (const job of listings[index]) {
-        const reason = candidate(job, prefs, keywords, localities, source);
-        if (reason) { diag.skip(entry, reason, job, source); continue; }
-        const signature = `${fold(job.company).replace(/[^a-z0-9]+/g, ' ').trim()}|${comparableTitle(job.title)}`;
-        if (seen.has(signature)) { entry.duplicates++; diag.count(REASONS.REPEATED); continue; }
-        seen.add(signature);
-        if (selected >= MAX_VERIFICATIONS_PER_SOURCE) { diag.skip(entry, REASONS.SOURCE_LIMIT, job, source); continue; }
-        selected++;
-        queue.push({ source, entry, job });
-      }
-    });
-
-    await mapLimit(queue, VERIFY_CONCURRENCY, async ({ source, entry, job }) => {
-      if (totals.added >= MAX_ADDED_PER_RUN) { diag.skip(entry, REASONS.RUN_LIMIT, job, source); return; }
-      const verified = await verifyListing(fetchImpl, source, job);
-      if (!verified) { diag.skip(entry, REASONS.UNVERIFIED, job, source); return; }
-      const verifiedUrl = verified.url;
-      const checkedAt = at.toISOString();
-      const evidence = verified.method === 'page'
-        ? `Anúncio individual aberto em ${source.name} em ${checkedAt} e título confirmado na página pública.`
-        : `Vaga presente na listagem oficial de ${source.name} consultada em ${checkedAt}. A página do anúncio não pôde ser conferida automaticamente (${verified.detail}); abra o link e confirme antes de aprovar.`;
+    // Avalia tudo antes de abrir qualquer página: assim os limites ficam com as melhores.
+    const checkedAt = at.toISOString();
+    const build = (source, job, url, evidence) => {
       const location = job.remote ? `Remoto · ${job.location || 'local não informado'}` : job.location;
       const original = {
         company: job.company, title: job.title, source: source.name,
-        source_url: verifiedUrl, application_url: verifiedUrl,
+        source_url: url, application_url: job.apply_url || url,
         location, remote: job.remote, contract_type: job.contract_type || (job.remote ? 'Remoto' : ''),
         compensation: job.compensation, tags: job.tags, posted_at: job.posted_at,
         requirements: job.description.slice(0, 2000) || 'Ver requisitos no anúncio original.',
@@ -216,7 +198,54 @@ async function runSearch({ fetchImpl = fetch, preferences = getJobPreferences(),
           notes: `${evidence} A fonte informa localização "${job.location || 'não informada'}". Confirme os demais requisitos com o recrutador.`
         }
       };
-      const prepared = prepareApplication(original, { portfolio: prefs.portfolio_url, profileSummary: prefs.profile_summary, profileSummaryEn: prefs.profile_summary_en, name: getProfile().name });
+      return prepareApplication(original, { portfolio: prefs.portfolio_url, profileSummary: prefs.profile_summary, profileSummaryEn: prefs.profile_summary_en, name: getProfile().name });
+    };
+
+    const ranked = [];
+    enabled.forEach((source, index) => {
+      const entry = report[index];
+      for (const job of listings[index]) {
+        const reason = candidate(job, prefs, keywords, localities, source);
+        if (reason) { diag.skip(entry, reason, job, source); continue; }
+        const prepared = build(source, job, job.url, 'Pré-avaliação antes da conferência.');
+        // O que já está no Kito (ou foi descartado) não ocupa o lugar de vaga nova.
+        let known = null;
+        try { known = findExisting(prepared); } catch { /* link inválido: a conferência recusa adiante */ }
+        if (known) { entry.duplicates++; diag.count(REASONS.ALREADY); continue; }
+        const draft = assessJob(prepared, at, prefs);
+        if (!draft.accepted) { diag.skip(entry, draft.reason, job, source); continue; }
+        ranked.push({ source, entry, job, score: draft.score });
+      }
+    });
+    ranked.sort((a, b) => b.score - a.score || String(b.job.posted_at || '').localeCompare(String(a.job.posted_at || '')));
+
+    // Mesma vaga publicada em mais de uma fonte entra uma única vez.
+    const seen = new Set();
+    const perCompany = new Map();
+    const perSource = new Map();
+    const queue = [];
+    for (const item of ranked) {
+      const { source, entry, job } = item;
+      const company = fold(job.company_group || job.company).replace(/[^a-z0-9]+/g, ' ').trim();
+      // Códigos internos entre parênteses ("(BBS935)") não tornam a vaga diferente.
+      const signature = `${company}|${comparableTitle(job.title.replace(/\([^)]*\d[^)]*\)/g, ''))}`;
+      if (seen.has(signature)) { entry.duplicates++; diag.count(REASONS.REPEATED); continue; }
+      seen.add(signature);
+      if ((perCompany.get(company) || 0) >= MAX_PER_COMPANY) { diag.skip(entry, REASONS.COMPANY_LIMIT, job, source); continue; }
+      if ((perSource.get(source.id) || 0) >= MAX_VERIFICATIONS_PER_SOURCE) { diag.skip(entry, REASONS.SOURCE_LIMIT, job, source); continue; }
+      perCompany.set(company, (perCompany.get(company) || 0) + 1);
+      perSource.set(source.id, (perSource.get(source.id) || 0) + 1);
+      queue.push(item);
+    }
+
+    await mapLimit(queue, VERIFY_CONCURRENCY, async ({ source, entry, job }) => {
+      if (totals.added >= MAX_ADDED_PER_RUN) { diag.skip(entry, REASONS.RUN_LIMIT, job, source); return; }
+      const verified = await verifyListing(fetchImpl, source, job);
+      if (!verified) { diag.skip(entry, REASONS.UNVERIFIED, job, source); return; }
+      const evidence = verified.method === 'page'
+        ? `Anúncio individual aberto em ${source.name} em ${checkedAt} e título confirmado na página pública.`
+        : `Vaga presente na listagem oficial de ${source.name} consultada em ${checkedAt}. A página do anúncio não pôde ser conferida automaticamente (${verified.detail}); abra o link e confirme antes de aprovar.`;
+      const prepared = build(source, job, verified.url, evidence);
       const assessment = assessJob(prepared, at, prefs);
       if (!assessment.accepted) { diag.skip(entry, assessment.reason, job, source); return; }
       prepared.match_reason = assessment.highlights.length

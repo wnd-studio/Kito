@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('wndWindow', {
   setStartup: enabled => ipcRenderer.invoke('wnd:startup-set', enabled)
 });
 
+contextBridge.exposeInMainWorld('wndAssistant', {
+  saveKey: key => ipcRenderer.invoke('wnd:ai-save', key),
+  clearKey: () => ipcRenderer.invoke('wnd:ai-clear')
+});
+
 contextBridge.exposeInMainWorld('wndBank', {
   saveCredentials: (clientId, clientSecret) => ipcRenderer.invoke('wnd:bank-save', { clientId, clientSecret }),
   clearCredentials: () => ipcRenderer.invoke('wnd:bank-clear')

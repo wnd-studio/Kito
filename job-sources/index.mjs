@@ -2,6 +2,8 @@
 // (sem chave), valida o formato e devolve vagas normalizadas. Falhas ficam isoladas por fonte.
 // apiEvidence: a listagem oficial da própria fonte serve de evidência quando a página do
 // anúncio não pode ser lida automaticamente (bloqueio antirrobô, redirecionamento, JavaScript).
+import { searchQueries } from '../job-terms.mjs';
+
 export const USER_AGENT = 'Kito-Desktop';
 const API_TIMEOUT_MS = 25000;
 
@@ -167,13 +169,15 @@ export const SOURCES = [
     }
   },
   {
-    // Busca por palavra-chave: cada termo do usuário vira uma consulta (até 6).
+    // Busca por palavra-chave: cada termo do usuário (e o equivalente em inglês) vira uma consulta.
+    // Para quem está no Brasil, a própria Himalayas filtra as vagas que aceitam o país.
     // tagMatch: categorias da Himalayas são cargos ("Motion Designer"), não áreas amplas.
     id: 'himalayas', name: 'Himalayas', hosts: ['himalayas.app'], cooldownMs: 30 * 60000, apiEvidence: true, tagMatch: true,
-    async list(fetchImpl, { terms = [] } = {}) {
-      const queries = terms.slice(0, 6);
+    async list(fetchImpl, { terms = [], brazil = false } = {}) {
+      const queries = searchQueries(terms);
+      const country = brazil ? '&country=BR' : '';
       const urls = queries.length
-        ? queries.map(term => `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(term)}&limit=20`)
+        ? queries.map(term => `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(term)}&limit=20${country}`)
         : ['https://himalayas.app/jobs/api?limit=20'];
       const seen = new Set();
       const jobs = [];
@@ -189,9 +193,11 @@ export const SOURCES = [
           const link = cleanLink(job.guid || job.applicationLink);
           if (!link || seen.has(link)) continue;
           seen.add(link);
-          const places = list(job.locationRestrictions);
+          // A lista pode ter dezenas de países: o Brasil vai na frente para não ser cortado.
+          const places = list(job.locationRestrictions).sort((a, b) => Number(/^bra[sz]il$/i.test(b)) - Number(/^bra[sz]il$/i.test(a)));
           jobs.push({
             title: text(job.title, 200), company: text(job.companyName, 200), url: link,
+            company_group: String(job.companySlug || ''),
             location: places.length ? places.join(', ').slice(0, 150) : 'Worldwide', remote: true,
             contract_type: [text(job.employmentType, 60), ...list(job.seniority)].filter(Boolean).join(', ').slice(0, 100),
             compensation: salaryRange(job.minSalary, job.maxSalary, job.currency || 'USD', job.salaryPeriod),
@@ -209,9 +215,17 @@ export const SOURCES = [
     id: 'weworkremotely', name: 'We Work Remotely', hosts: ['weworkremotely.com', 'www.weworkremotely.com'],
     cooldownMs: 30 * 60000, apiEvidence: true,
     async list(fetchImpl) {
-      const xml = await getText(fetchImpl, 'https://weworkremotely.com/remote-jobs.rss', 'application/rss+xml, application/xml');
+      const accept = 'application/rss+xml, application/xml';
+      const xml = await getText(fetchImpl, 'https://weworkremotely.com/remote-jobs.rss', accept);
       if (!/<rss\b/i.test(xml)) throw new SourceError('A fonte retornou dados inválidos.');
-      return rssItems(xml).map(item => {
+      // O feed de design traz vagas que já saíram do feed geral; se falhar, vale o geral.
+      let design = '';
+      try { design = await getText(fetchImpl, 'https://weworkremotely.com/categories/remote-design-jobs.rss', accept); }
+      catch { /* opcional */ }
+      const seen = new Set();
+      return [...rssItems(xml), ...rssItems(design)]
+        .filter(item => !seen.has(item.link) && seen.add(item.link))
+        .map(item => {
         // O título do feed vem como "Empresa: Cargo".
         const split = item.title.indexOf(': ');
         const company = split > 0 ? item.title.slice(0, split) : '';
@@ -224,6 +238,46 @@ export const SOURCES = [
           posted_at: isoDate(item.pubDate)
         };
       });
+    }
+  },
+  {
+    // Vagas remotas e híbridas do Brasil. A página do anúncio traz o título (conferência normal).
+    id: 'remotar', name: 'Remotar', hosts: ['remotar.com.br'], cooldownMs: 30 * 60000,
+    async list(fetchImpl, { terms = [] } = {}) {
+      const queries = searchQueries(terms);
+      const seen = new Set();
+      const jobs = [];
+      let failure = null;
+      let answered = 0;
+      for (const query of queries) {
+        let data;
+        try { data = await getJson(fetchImpl, `https://api.remotar.com.br/jobs?search=${encodeURIComponent(query)}`); }
+        catch (error) { failure = error; continue; }
+        if (!Array.isArray(data?.data)) { failure = new SourceError('A fonte retornou dados inválidos.'); continue; }
+        answered++;
+        for (const job of data.data) {
+          const id = Number(job?.id);
+          if (!Number.isInteger(id) || id <= 0 || seen.has(id) || job.expired === true || job.active === false) continue;
+          seen.add(id);
+          const remote = job.type === 'remote';
+          const tags = (Array.isArray(job.jobTags) ? job.jobTags : []).map(entry => text(entry?.tag?.name, 60).replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean);
+          const place = [job.city, job.state].map(value => text(value?.name ?? value, 60)).filter(Boolean).join(', ');
+          const salary = job.jobSalary || {};
+          jobs.push({
+            title: text(job.title, 200), company: text(job.company?.name || job.companyDisplayName, 200),
+            url: `https://remotar.com.br/job/${id}`,
+            // Quando a Remotar aponta o formulário da própria empresa, a inscrição abre direto nele.
+            apply_url: job.isExternalLink && /^https:\/\//i.test(job.externalLink || '') ? cleanLink(job.externalLink) : '',
+            location: remote ? 'Brasil' : place, remote,
+            contract_type: tags.filter(tag => /\b(pj|clt|freela\w*|contrato|tempor\w*|est[aá]gio)\b/i.test(tag)).join(', ').slice(0, 100) || (remote ? 'Remoto' : 'Híbrido'),
+            compensation: salaryRange(salary.from, salary.to, salary.currency || 'BRL'),
+            description: plainText(job.description || job.subtitle).slice(0, 8000),
+            tags: tags.slice(0, 15), posted_at: isoDate(job.createdAt)
+          });
+        }
+      }
+      if (!answered && failure) throw failure;
+      return jobs;
     }
   },
   {

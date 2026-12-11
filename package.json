@@ -1,6 +1,6 @@
 {
   "name": "wnd-vagas",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "private": true,
   "type": "module",
   "scripts": {
@@ -37,6 +37,7 @@
       "banking.mjs",
       "bank-insights.mjs",
       "pluggy.mjs",
+      "finance-assistant.mjs",
       "package.json"
     ],
     "win": {

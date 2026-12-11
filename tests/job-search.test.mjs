@@ -31,7 +31,7 @@ const remotiveJob = (id, changes = {}) => ({
 });
 
 // Roteia as chamadas: APIs devolvem JSON e páginas de anúncio devolvem o título.
-function router({ remotive = [], arbeitnow = [], remoteok = [], jobicy = [], himalayas = [], wwr = '', nomads = [], pages = {}, statuses = {}, failures = {} } = {}) {
+function router({ remotive = [], arbeitnow = [], remoteok = [], jobicy = [], himalayas = [], wwr = '', nomads = [], remotar = [], pages = {}, statuses = {}, failures = {} } = {}) {
   const calls = [];
   const fetchImpl = async (raw, options) => {
     const url = String(raw);
@@ -44,6 +44,7 @@ function router({ remotive = [], arbeitnow = [], remoteok = [], jobicy = [], him
     if (url.startsWith('https://himalayas.app/jobs/api')) return json({ jobs: typeof himalayas === 'function' ? himalayas(url) : himalayas });
     if (url === 'https://weworkremotely.com/remote-jobs.rss') return { ok: true, status: 200, text: async () => wwr };
     if (url === 'https://www.workingnomads.com/api/exposed_jobs/') return json(nomads);
+    if (url.startsWith('https://api.remotar.com.br/jobs?')) return json({ data: remotar });
     if (url in statuses) return { ok: statuses[url] >= 200 && statuses[url] < 300, status: statuses[url], text: async () => '<div id="app"></div>' };
     if (url in pages) return page(pages[url]);
     return { ok: false, status: 404, text: async () => 'removido' };
@@ -72,7 +73,7 @@ test('verifica título com entidade HTML, grava vaga e rejeita duplicata', async
 });
 
 test('exclui anúncios inativos, links de outro domínio e localizações restritas', async () => {
-  const removed = remotiveJob('removed');
+  const removed = remotiveJob('removed', { company_name: 'Gone Co' });
   const values = [removed, remotiveJob('unsafe', { title: 'Motion Editor', url: 'https://example.net/job' }),
     remotiveJob('canada', { title: 'Motion Animator', candidate_required_location: 'Canada Only' })];
   const { fetchImpl } = router({ remotive: values, pages: { [removed.url]: 'This job has been removed' } });
@@ -193,7 +194,7 @@ test('Himalayas busca por palavra-chave e aceita a listagem oficial quando a pá
   const prefs = { ...LEGACY_JOB_PREFERENCES, keywords: 'motion, editor de vídeo, design', sources: ['himalayas'] };
   const result = await searchJobs({ fetchImpl, at, preferences: prefs });
   const queries = calls.filter(call => call.url.startsWith('https://himalayas.app/jobs/api/search')).map(call => decodeURIComponent(new URL(call.url).searchParams.get('q')));
-  assert.deepEqual(queries, ['motion', 'editor de vídeo', 'design']);
+  assert.deepEqual(queries, ['motion', 'editor de vídeo', 'design', 'motion designer', 'video editor']);
   assert.equal(result.added, 1, 'só a vaga aberta ao Brasil; a removida (404) não entra');
   const saved = core.list().find(item => item.company === 'Northern Lights');
   assert.equal(saved.source_url, brazil.guid, 'link sem utm');
@@ -266,4 +267,31 @@ test('diagnóstico conta motivos, guarda amostras da área do usuário e fica sa
   const stored = JSON.parse(core.recentRuns()[0].details);
   assert.equal(stored.diagnostics.reasons.length, 3);
   assert.equal(stored.trigger, 'manual');
+});
+
+test('Remotar: vaga brasileira entra pela página; promoção, banco de talentos e treino de IA ficam fora', async () => {
+  const entry = (id, title, changes = {}) => ({ id, title, type: 'remote', company: { name: `Estúdio ${id}` },
+    description: '<p>After Effects e Premiere.</p>', createdAt: '2026-11-19T10:00:00-03:00',
+    jobTags: [{ tag: { name: '💼 PJ' } }], ...changes });
+  const remotar = [entry(1, 'Motion Designer Remotar'), entry(2, 'Staff Software Engineer, App Promotion'),
+    entry(3, 'Banco de Talentos - Motion Designer'), entry(4, 'AI Trainer - Animation Expert'),
+    entry(5, 'Product Designer')];
+  const link = 'https://remotar.com.br/job/1';
+  const { fetchImpl } = router({ remotar, pages: { [link]: 'Motion Designer Remotar' } });
+  const prefs = { ...LEGACY_JOB_PREFERENCES, keywords: 'motion, designer gráfico', sources: ['remotar'] };
+  const result = await searchJobs({ fetchImpl, at, preferences: prefs });
+  assert.equal(result.added, 1);
+  const saved = core.list().find(item => item.source_url === link);
+  assert.equal(saved.contract_type, 'PJ');
+  assert.match(saved.match_reason, /Freelance ou contrato/);
+});
+
+test('vaga já registrada não ocupa o lugar de vaga nova da mesma empresa', async () => {
+  const make = n => remotiveJob(`fila-${n}`, { title: `Motion Designer ${n}`, company_name: 'Fila Studio' });
+  const jobs = [make('A'), make('B'), make('C')];
+  const pages = Object.fromEntries(jobs.map(job => [job.url, job.title]));
+  const { fetchImpl } = router({ remotive: jobs, pages });
+  const first = await searchJobs({ fetchImpl, at, preferences: only('remotive') });
+  const second = await searchJobs({ fetchImpl, at, preferences: only('remotive'), minIntervalMs: 0 });
+  assert.deepEqual([first.added, second.added, second.duplicates], [2, 1, 2]);
 });

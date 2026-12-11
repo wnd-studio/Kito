@@ -58,3 +58,18 @@ test('aceita estágios em diferentes grafias e remoto elegível do Brasil', () =
     assert.equal(assessJob({ ...opportunity, title, location: 'Remoto, Brasil' }, time).accepted, true, title);
   }
 });
+
+test('a área principal vale mais e anúncio genérico não entra', () => {
+  const prefs = { ...LEGACY_JOB_PREFERENCES, keywords: 'motion, designer gráfico' };
+  const score = title => assessJob({ ...opportunity, title }, time, prefs);
+  assert.ok(score('Motion Designer').score > score('Designer Gráfico').score);
+  for (const title of ['Software Engineer, App Promotion', 'Product Designer', 'AI Trainer - Motion', 'Virtual Assistant - Video Editor']) {
+    assert.ok(!score(title).highlights.some(item => item.startsWith('Cargo cita')), title);
+  }
+});
+
+test('nível informado pela fonte: só sênior sai, quem aceita pleno fica', () => {
+  const prefs = { ...LEGACY_JOB_PREFERENCES };
+  assert.equal(assessJob({ ...opportunity, contract_type: 'Full Time, Senior' }, time, prefs).accepted, false);
+  assert.equal(assessJob({ ...opportunity, contract_type: 'Full Time, Mid-level, Senior' }, time, prefs).accepted, true);
+});

@@ -158,12 +158,11 @@ export function stats() {return db.prepare('SELECT status, COUNT(*) AS count FRO
 export function recentEvents(limit=60) {return db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(Math.min(100,Math.max(1,Number(limit)||60)));}
 export function recentRuns() {return db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 20').all();}
 
-export function ingest(data) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Oportunidade inválida.');
+// Vaga já registrada, descartada há pouco ou igual a outra recente. Só leitura: a busca usa
+// antes de gastar as vagas de conferência; ingest repete a checagem na hora de gravar.
+export function findExisting(data) {
   const company = val(data.company, 200), title=val(data.title, 200);
-  if (!company || !title) throw Error('Empresa e cargo são obrigatórios.');
   const source_url=canonicalUrl(data.source_url);
-  const application_url=canonicalUrl(data.application_url || source_url);
   const id=createHash('sha256').update(source_url).digest('hex').slice(0,20);
   if (get(id)) return {id,created:false};
   const location = val(data.location, 150);
@@ -182,6 +181,20 @@ export function ingest(data) {
       && normalized(row.location) === normalized(location));
     if (duplicate) return {id:duplicate.id,created:false,duplicate_type:'cross_source'};
   }
+  return null;
+}
+
+export function ingest(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('Oportunidade inválida.');
+  const company = val(data.company, 200), title=val(data.title, 200);
+  if (!company || !title) throw Error('Empresa e cargo são obrigatórios.');
+  const source_url=canonicalUrl(data.source_url);
+  const application_url=canonicalUrl(data.application_url || source_url);
+  const existing = findExisting(data);
+  if (existing) return existing;
+  const id=createHash('sha256').update(source_url).digest('hex').slice(0,20);
+  const location = val(data.location, 150);
+  const signature = opportunitySignature(company, title, location);
   const matchScore = data.match_score == null ? null : Number(data.match_score);
   if (matchScore !== null && (!Number.isInteger(matchScore) || matchScore < 0 || matchScore > 100)) {
     throw Error('Pontuação de aderência deve ser um inteiro entre 0 e 100.');

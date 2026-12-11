@@ -231,6 +231,32 @@ function savePluggyCredentials(credentials) {
   }
 }
 
+function groqKeyFile() {
+  return join(app.getPath('userData'), 'groq-credentials.bin');
+}
+
+function loadGroqKey() {
+  if (!existsSync(groqKeyFile()) || !safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(readFileSync(groqKeyFile()));
+  } catch {
+    return null;
+  }
+}
+
+function saveGroqKey(key) {
+  if (!safeStorage.isEncryptionAvailable()) throw Error('A proteção de credenciais do Windows está indisponível.');
+  const file = groqKeyFile();
+  mkdirSync(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, safeStorage.encryptString(key), { mode: 0o600 });
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 function gmailCredentialsFile() {
   return join(app.getPath('userData'), 'gmail-credentials.bin');
 }
@@ -349,6 +375,22 @@ async function createDesktopWindow() {
     if (typeof enabled !== 'boolean') throw Error('Preferência inválida.');
     return setLoginEnabled(enabled);
   });
+  const { setGroqKeyProvider, validateGroqKey } = await import('../finance-assistant.mjs');
+  let groqKey = loadGroqKey();
+  setGroqKeyProvider(() => groqKey || process.env.GROQ_API_KEY);
+  ipcMain.handle('wnd:ai-save', async (event, key) => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    const valid = await validateGroqKey(key);
+    saveGroqKey(valid);
+    groqKey = valid;
+    return { configured: true };
+  });
+  ipcMain.handle('wnd:ai-clear', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    rmSync(groqKeyFile(), { force: true });
+    groqKey = null;
+    return { configured: Boolean(process.env.GROQ_API_KEY) };
+  });
   ipcMain.handle('wnd:bank-save', (event, data) => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     const clientId = typeof data?.clientId === 'string' ? data.clientId.trim() : '';
@@ -390,11 +432,13 @@ async function createDesktopWindow() {
     else delete requestHeaders['x-kito-session'];
     callback({ requestHeaders });
   });
-  // Nenhuma página pode pedir câmera, microfone, localização etc.
+  // Nenhuma página pode pedir câmera, microfone, localização etc. Só avisos e escrever
+  // texto copiado (botões "Copiar" e aprovação de candidatura); ler a área de transferência não.
+  const allowed = new Set(['notifications', 'clipboard-sanitized-write']);
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === 'notifications');
+    callback(allowed.has(permission));
   });
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'notifications');
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => allowed.has(permission));
 
   mainWindow = new BrowserWindow({
     width: 1440,

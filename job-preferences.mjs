@@ -1,5 +1,5 @@
 // Preferências da triagem local. Uma instalação nova começa sem filtros pessoais.
-export const JOB_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy', 'himalayas', 'weworkremotely', 'workingnomads']);
+export const JOB_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy', 'himalayas', 'weworkremotely', 'workingnomads', 'remotar']);
 // Fontes que existiam antes de known_sources. Preferências antigas só conheciam estas.
 const LEGACY_SOURCE_IDS = Object.freeze(['remotive', 'arbeitnow', 'remoteok', 'jobicy']);
 export const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
