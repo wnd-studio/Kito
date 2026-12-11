@@ -609,7 +609,7 @@ function jobRow(j,compact=false){
   const meta=`${text(j.company)}${place?`<span class="middle-dot">·</span>${escapeHTML(place)}`:''}${!compact&&j.source?`<span class="middle-dot">·</span>${escapeHTML(j.source)}`:''}${compact&&score!==null?`<span class="job-match"><span class="middle-dot">·</span>${score}/100 aderência</span>`:''}`;
   const chipsMarkup=highlights.length?`<span class="job-highlights">${highlights.map(h=>`<span class="job-highlight">${escapeHTML(h)}</span>`).join('')}</span>`:'';
   const scoreMarkup=!compact&&score!==null?`<span class="job-score ${toneClass(scoreTone(score))}" title="Aderência estimada">${ringMeter(score,{tone:scoreTone(score),size:28,stroke:3.5,label:`${score} de 100`})}<span>${score}/100 aderência</span></span>`:'';
-  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${statusBadge(j.status,j.stage)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
+  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}${!compact&&isNewJob(j)?'<em class="job-new">Nova</em>':''}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${statusBadge(j.status,j.stage)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
 }
 function taskRow(t,compact=false){const overdue=!t.done&&t.due_date&&t.due_date.slice(0,10)<localDay();return `<div class="task-row ${t.done?'completed':''} ${overdue?'task-overdue':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-task" data-id="${t.id}" ${t.done?'checked':''}><span class="task-line"><strong>${text(t.title)}</strong><small>${overdue?'Atrasada · ':''}${t.due_date?fmtDate(t.due_date):'Sem prazo'}${t.priority==='high'?' · Prioridade alta':''}</small></span></label>${compact?'':`<button data-action="delete-task" data-id="${t.id}" class="quiet-icon" aria-label="Excluir tarefa ${escapeHTML(t.title)}" title="Excluir tarefa">${icon('trash',16)}</button>`}</div>`;}
 function routineRow(r,compact=false){return `<div class="task-row ${r.done?'completed':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="task-line"><strong>${text(r.title)}</strong><small>${r.time||'Sem horário'}</small></span></label>${compact?'':`<button data-action="delete-routine" data-id="${r.id}" class="quiet-icon" aria-label="Excluir ${escapeHTML(r.title)}" title="Excluir atividade">${icon('trash',16)}</button>`}</div>`;}
@@ -1001,19 +1001,23 @@ function decorateHoje(entering){
   };
   requestAnimationFrame(frame);
 }
+function jobMatchesFilter(j,f){
+  if(f==='all')return true;
+  if(f==='internship')return isInternship(j);
+  // Filtros do funil: "stage:interview", "stage:waiting" e "follow-up" (cobrança vencida).
+  if(f==='follow-up')return followUpDue(j);
+  if(f.startsWith('stage:'))return j.status==='submitted'&&(j.stage||'waiting')===f.slice(6);
+  return j.status===f;
+}
+const JOB_SORTS=[['recent','Mais recentes'],['score','Maior aderência']];
+function jobSort(){const saved=state.jobSort||localStorage.getItem('kito.jobSort');return JOB_SORTS.some(([key])=>key===saved)?saved:'recent';}
+const isNewJob=j=>j.status==='pending_review'&&Date.now()-(Date.parse(j.created_at)||0)<86400000;
 function filteredJobs(){
   const query=state.jobSearch.trim().toLocaleLowerCase('pt-BR');
-  const matchesFilter=j=>{
-    const f=state.jobFilter;
-    if(f==='all')return true;
-    if(f==='internship')return isInternship(j);
-    // Filtros do funil: "stage:interview", "stage:waiting" e "follow-up" (cobrança vencida).
-    if(f==='follow-up')return followUpDue(j);
-    if(f.startsWith('stage:'))return j.status==='submitted'&&(j.stage||'waiting')===f.slice(6);
-    return j.status===f;
-  };
-  return state.jobs.filter(j=>matchesFilter(j)&&`${j.company||''} ${j.title||''} ${j.source||''} ${j.requirements||''}`.toLocaleLowerCase('pt-BR').includes(query))
-    .sort((a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0));
+  const recent=(a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0);
+  const byScore=(a,b)=>(Number.isInteger(b.match_score)?b.match_score:-1)-(Number.isInteger(a.match_score)?a.match_score:-1)||recent(a,b);
+  return state.jobs.filter(j=>jobMatchesFilter(j,state.jobFilter)&&`${j.company||''} ${j.title||''} ${j.source||''} ${j.requirements||''}`.toLocaleLowerCase('pt-BR').includes(query))
+    .sort(jobSort()==='score'?byScore:recent);
 }
 function jobResultsMarkup(jobs){
   return jobs.length?jobs.map(j=>{
@@ -1068,7 +1072,7 @@ function funnelPanel(){
 function jobsView(){
   const filters=[['all','Todas'],['pending_review','Para revisar'],['internship','Estágios'],['approved','Aprovadas'],['submitting','Processando'],['needs_action','Ação necessária'],['failed','Falhas'],['submitted','Enviadas'],['rejected','Rejeitadas']];
   const filtered=filteredJobs();
-  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}${autoSearchNote()}${funnelPanel()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
+  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}${autoSearchNote()}${funnelPanel()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><label class="sort-select"><span>Ordenar</span><select id="job-sort" aria-label="Ordenar vagas">${JOB_SORTS.map(([key,label])=>`<option value="${key}" ${jobSort()===key?'selected':''}>${label}</option>`).join('')}</select></label><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:key!=='all'&&state.jobs.some(j=>jobMatchesFilter(j,key))?` <span class="filter-n">${state.jobs.filter(j=>jobMatchesFilter(j,key)).length}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
 }
 
 const mailDate = value => {
@@ -2557,6 +2561,12 @@ document.addEventListener('click',async event=>{
   if(action.startsWith('delete-'))return withBusy(target,async()=>{if(!await confirmKito('Excluir este registro?'))return;const module=({ 'delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await load();toast('Registro excluído.');});
 });
 document.addEventListener('change',async e=>{
+  if(e.target.id==='job-sort'){
+    state.jobSort=e.target.value;
+    try{localStorage.setItem('kito.jobSort',state.jobSort);}catch{}
+    updateJobResults();
+    return;
+  }
   const t=e.target;
   if(t.id==='block-kind'){
     const urlField=$('.block-url-field');if(urlField){urlField.hidden=t.value!=='link';urlField.querySelector('input').required=t.value==='link';}return;

@@ -1822,3 +1822,12 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 @media (max-width: 900px) { .hoje-tip { flex-wrap: wrap; } .hoje-tip p { flex-basis: calc(100% - 40px); } .hoje-tip-actions { margin-left: 30px; flex-wrap: wrap; } }
 @media (prefers-reduced-motion: no-preference) { .hoje-tip { animation: tip-in 360ms var(--ease-out) 380ms backwards; } }
 @keyframes tip-in { from { opacity: 0; transform: translateY(-6px); } }
+
+/* Lista de vagas: ordenação, contagem nos filtros e marca "Nova" */
+.sort-select { display: flex; align-items: center; gap: 8px; margin-left: auto; color: var(--label-2); font-size: 13px; }
+.sort-select select { min-height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--separator); border-radius: var(--r-md); background: var(--surface); color: var(--label); font: inherit; }
+.sort-select select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.filter span.filter-n { background: var(--fill-2); color: var(--label-2); font-weight: 600; }
+.filter.selected span.filter-n { background: color-mix(in srgb, var(--accent-ink) 14%, transparent); color: inherit; }
+.job-new { margin-left: 8px; padding: 1px 7px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-size: 11px; font-style: normal; font-weight: 700; vertical-align: 2px; }
+@media (max-width: 900px) { .sort-select { margin-left: 0; justify-content: space-between; } }
