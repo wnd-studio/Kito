@@ -531,6 +531,12 @@ async function exportData() {
       await Share.share({title:'Backup Kito', text:'Seu backup do Kito Mobile', url: file.uri, dialogTitle:'Salvar ou compartilhar backup'});
     } else {
       const file = new Blob([content], {type:'application/json'});
+      const shared = new File([file], filename, {type:'application/json'});
+      // iPhone: o menu de compartilhar salva em Arquivos; o download direto não funciona no app instalado.
+      if (navigator.canShare?.({files:[shared]})) {
+        try { await navigator.share({files:[shared], title:'Backup Kito'}); notify('Backup preparado.'); return; }
+        catch (error) { if (error?.name === 'AbortError') return; }
+      }
       const url = URL.createObjectURL(file);
       const link = document.createElement('a');
       link.href = url;
@@ -671,3 +677,8 @@ async function start() {
   }
 }
 start();
+
+// No iPhone o Kito roda como app instalado pela tela de início (PWA). O service worker só vale em https ou localhost.
+if (!native && 'serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Kito offline indisponível', error)));
+}
