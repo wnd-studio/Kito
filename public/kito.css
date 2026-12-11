@@ -1858,3 +1858,13 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 .skel-dot { flex: none; width: 36px; height: 36px; border-radius: 50%; }
 @keyframes skel-shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+/* Tarefas: adição rápida e grupo de atrasadas */
+.task-quick { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; padding: 6px 6px 6px 14px; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); }
+.task-quick:focus-within { outline: 2px solid var(--accent-text); outline-offset: 1px; }
+.task-quick-icon { display: grid; place-items: center; color: var(--label-3); flex: none; }
+.task-quick input { flex: 1; min-width: 0; min-height: 38px; border: 0; background: transparent; color: var(--label); font: inherit; outline: none; }
+.task-quick input::placeholder { color: var(--label-3); }
+.task-group.is-overdue .card-heading h2 { color: var(--red-text, var(--red)); }
+.task-group.is-overdue { box-shadow: inset 3px 0 0 var(--red), var(--shadow-1); }
+@media (max-width: 640px) { .task-quick .button { padding: 0 12px; } }

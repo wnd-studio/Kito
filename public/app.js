@@ -1399,13 +1399,15 @@ function tasksView(){
   const open=tasks.filter(t=>!t.done);
   const today=localDay();
   const groups=[
-    ['Hoje',open.filter(t=>t.due_date && t.due_date.slice(0,10)<=today)],
+    ['Atrasadas',open.filter(t=>t.due_date && t.due_date.slice(0,10)<today),'overdue'],
+    ['Hoje',open.filter(t=>t.due_date && t.due_date.slice(0,10)===today)],
     ['Próximas',open.filter(t=>!t.due_date || t.due_date.slice(0,10)>today)],
     ['Concluídas',tasks.filter(t=>t.done)]
-  ];
-  return `${pageHeading('Tarefas','Seu ritmo, suas prioridades.',button('Nova tarefa','add-task'))}
+  ].filter(([,items,kind])=>kind!=='overdue'||items.length);
+  const quick=`<form data-form="task-quick" class="task-quick" autocomplete="off"><span class="task-quick-icon">${icon('plus',17)}</span><input name="title" id="task-quick-input" maxlength="200" required placeholder="Nova tarefa… (termine com &quot;hoje&quot; ou &quot;amanhã&quot; para dar um prazo)" aria-label="Adicionar tarefa rápida"><button type="submit" class="button primary">Adicionar</button></form>`;
+  return `${pageHeading('Tarefas','Seu ritmo, suas prioridades.',button('Nova tarefa','add-task'))}${quick}
     <div class="list-summary"><span><strong>${open.length}</strong> em aberto</span><span><strong>${tasks.length-open.length}</strong> concluídas</span></div>
-    ${tasks.length?groups.map(([title,items])=>`<section class="panel content-panel task-group">${cardHeading(title,note(`${items.length} ${items.length===1?'tarefa':'tarefas'}`))}<div class="task-list expanded">${items.length?items.map(t=>taskRow(t)).join(''):'<p class="task-group-empty">Nenhuma tarefa nesta seção.</p>'}</div></section>`).join(''):
+    ${tasks.length?groups.map(([title,items,kind])=>`<section class="panel content-panel task-group ${kind==='overdue'?'is-overdue':''}">${cardHeading(title,note(`${items.length} ${items.length===1?'tarefa':'tarefas'}`))}<div class="task-list expanded">${items.length?items.map(t=>taskRow(t)).join(''):'<p class="task-group-empty">Nenhuma tarefa nesta seção.</p>'}</div></section>`).join(''):
       `<section class="panel content-panel">${empty('Tudo livre por aqui','Crie uma tarefa para começar a organizar seu dia.','add-task','Criar primeira tarefa')}</section>`}`;
 }
 function routineView(){const rs=state.hub.routines,done=rs.filter(r=>r.done).length;return `${pageHeading('Rotina','Marque suas atividades conforme o dia acontece.',button('Nova atividade','add-routine'))}<section class="routine-summary"><div><span>Hoje, ${fmtDate(localDay())}</span><strong>${rs.length?`${done} / ${rs.length}`:'—'}</strong><p>${rs.length?'atividades concluídas':'Sua rotina começa aqui'}</p></div><div class="routine-graphic"><progress class="progress-meter" value="${percent(done,rs.length)}" max="100" aria-label="Progresso da rotina de hoje"></progress><span>${percent(done,rs.length)}% do dia</span></div></section><section class="panel content-panel">${cardHeading('Atividades de hoje',note(state.hub.automation?.routine_reminders&&rs.some(r=>r.time)?'Reinicia a cada dia · lembretes no Windows ligados':'Reinicia a cada dia'))}<div class="task-list expanded">${rs.length?rs.map(r=>routineRow(r)).join(''):empty('Ainda sem rotina','Adicione atividades com horários para acompanhar diariamente.','add-routine','Adicionar atividade')}</div></section>`;}
@@ -2683,6 +2685,22 @@ document.addEventListener('toggle',e=>{
 document.addEventListener('submit',async e=>{
   const form=e.target.closest('form[data-form]');if(!form)return;e.preventDefault();const submit=$('button[type="submit"]',form);
   if(form.dataset.form==='assistant')return askKito(new FormData(form).get('question'));
+  if(form.dataset.form==='task-quick'){
+    let title=String(new FormData(form).get('title')||'').trim(),due=null;
+    const match=title.match(/\s+(hoje|amanh[ãa])$/i);
+    if(match){
+      const day=new Date();if(/^amanh/i.test(match[1]))day.setDate(day.getDate()+1);
+      due=`${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`;
+      title=title.slice(0,match.index).trim();
+    }
+    if(!title)return;
+    return withBusy(submit,async()=>{
+      await api('/api/tasks',{title,due_date:due});
+      await load();
+      toast(due?`Tarefa criada para ${fmtDate(due)}.`:'Tarefa criada.');
+      for(const wait of [0,150,400])setTimeout(()=>{const box=document.getElementById('task-quick-input');if(box&&(document.activeElement===document.body||document.activeElement===box))box.focus({preventScroll:true});},wait);
+    });
+  }
   await withBusy(submit,async()=>{
     const kind=form.dataset.form,values=Object.fromEntries(new FormData(form).entries());
     let destination=null;
