@@ -5,7 +5,10 @@ on:
     branches: [main]
     paths:
       - 'mobile/**'
+      - 'public/vault.js'
+      - 'public/motion.js'
       - '.github/workflows/android.yml'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -40,31 +43,46 @@ jobs:
           npm test
           npm run build
           npx cap sync android
-      - name: Assemble native Android
+      - name: Assemble signed Android
         working-directory: mobile/android
+        env:
+          KEYSTORE_B64: ${{ secrets.KITO_KEYSTORE_B64 }}
+          KITO_KEYSTORE_PASSWORD: ${{ secrets.KITO_KEYSTORE_PASSWORD }}
         run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" || { echo 'Falta o segredo KITO_KEYSTORE_B64.'; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kito.p12"
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          KITO_KEYSTORE="$RUNNER_TEMP/kito.p12" ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+          rm "$RUNNER_TEMP/kito.p12"
       - name: Verify installable APK
         run: |
           set -euo pipefail
           mkdir -p output
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk output/Kito-Android-v1.0.0-preview.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose output/Kito-Android-v1.0.0-preview.apk
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging output/Kito-Android-v1.0.0-preview.apk | head -n 6
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk output/Kito-Android.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs output/Kito-Android.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging output/Kito-Android.apk | head -n 6
       - uses: actions/upload-artifact@v4
         with:
-          name: Kito-Android-v1.0.0-preview
-          path: output/Kito-Android-v1.0.0-preview.apk
+          name: Kito-Android
+          path: output/Kito-Android.apk
           if-no-files-found: error
           retention-days: 14
       - name: Publicar APK na release android-latest
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --prerelease --title "Kito Android (último build)" --notes "APK de teste gerado automaticamente a cada mudança no app móvel. Instale no Android permitindo apps de fontes desconhecidas."
-          gh release upload android-latest output/Kito-Android-v1.0.0-preview.apk --clobber
+          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --prerelease --title "Kito Android" --notes "APK assinado do app móvel. Instale no Android permitindo apps desta fonte."
+          gh release upload android-latest output/Kito-Android.apk --clobber
+      - name: Anexar o APK à release da versão
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A release é criada logo depois da tag; espera ela aparecer.
+          for i in $(seq 1 60); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 20; done
+          gh release upload "$GITHUB_REF_NAME" output/Kito-Android.apk --clobber
 
   android-emulator:
     needs: android
@@ -75,7 +93,7 @@ jobs:
         run: sudo chmod 666 /dev/kvm
       - uses: actions/download-artifact@v4
         with:
-          name: Kito-Android-v1.0.0-preview
+          name: Kito-Android
           path: output
       - name: Android emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
@@ -87,7 +105,7 @@ jobs:
           script: |
             trap 'adb logcat -d -v time > output/Kito-Android-logcat.txt || true' EXIT
             adb logcat -c
-            adb install -r output/Kito-Android-v1.0.0-preview.apk
+            adb install -r output/Kito-Android.apk
             adb shell am start -n br.net.wnd.kito/.MainActivity
             sleep 25
             adb shell pidof br.net.wnd.kito
