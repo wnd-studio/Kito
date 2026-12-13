@@ -385,7 +385,8 @@ function configureStorage() {
 function openExternal(url) {
   try {
     const target = new URL(url);
-    if (['https:', 'http:'].includes(target.protocol)) {
+    // mailto: abre o app de e-mail da pessoa com a mensagem pronta.
+    if (['https:', 'http:', 'mailto:'].includes(target.protocol)) {
       shell.openExternal(target.toString()).catch(() => {});
     }
   } catch {
@@ -483,6 +484,11 @@ async function createDesktopWindow() {
   ipcMain.handle('wnd:cloud-backup-reset', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return cloudBackup.reset();
+  });
+  ipcMain.handle('wnd:open-resume-folder', async event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    const { resumeFolder } = await import('../core.mjs');
+    return shell.openPath(resumeFolder());
   });
   ipcMain.handle('wnd:cloud-status', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');

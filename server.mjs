@@ -202,6 +202,7 @@ function presentOpportunity(item) {
     letter_language: looksEnglish(item.cover_letter) ? 'en' : 'pt',
     requires_recipient_confirmation: requiresConfirmation };
 }
+const MANUAL_MAIL = 'Envio pelo seu e-mail autorizado. Abra a mensagem, anexe o currículo e envie.';
 const server=http.createServer(async(req,res)=>{
   try {
     if(![`127.0.0.1:${PORT}`,`localhost:${PORT}`].includes(req.headers.host)) return json(res,403,{error:'Acesso permitido apenas pelo endereço local.'});
@@ -390,6 +391,13 @@ const server=http.createServer(async(req,res)=>{
         }
         return json(res,200,{ok:true,item:presentOpportunity(recordFollowUp(id,'elsewhere'))});
       }
+      // Aprovada que ficou na fila do Gmail: a pessoa decide enviar pelo próprio e-mail.
+      const manualAction=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/manual$/);
+      if(manualAction){
+        const item=get(manualAction[1]);
+        if(!item || item.status!=='approved' || item.channel!=='email' || item.outgoing_message_id || sending.has(item.id))throw Error('Só uma candidatura aprovada e ainda não enviada pode ir pelo seu e-mail.');
+        return json(res,200,{ok:true,item:presentOpportunity(transition(item.id,'needs_action',MANUAL_MAIL))});
+      }
       const opportunityAction=url.pathname.match(/^\/api\/opportunities\/([a-f0-9]{20})\/(edit|approve|reject|packet|delete)$/);
       if(opportunityAction){
         const [,id,action]=opportunityAction;
@@ -412,7 +420,9 @@ const server=http.createServer(async(req,res)=>{
                   : 'Aprovada. Verifique o estado do envio no Correio antes de qualquer nova tentativa.'});
               }
             }
-            return json(res,200,{ok:true,item:result,message:'Aprovada. Conecte o Gmail em Correio para enviar automaticamente.'});
+            // Quem configurou o Gmail no Kito continua com a fila; os demais enviam pelo próprio e-mail.
+            if(gmail?.status().configured)return json(res,200,{ok:true,item:result,message:'Aprovada. Conecte o Gmail em Correio para enviar automaticamente.'});
+            return json(res,200,{ok:true,item:transition(id,'needs_action',MANUAL_MAIL),message:'Aprovada. Abra a mensagem no seu e-mail, anexe o currículo e envie.'});
           }
           return json(res,200,{ok:true,item:transition(id,'needs_action','Inscrição externa autorizada. Abra o link da vaga e finalize o formulário.'),
             message:'Aprovada. Abra a página de inscrição para concluir.'});

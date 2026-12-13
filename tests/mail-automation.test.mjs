@@ -293,3 +293,36 @@ test('aviso recusado pelo Gmail registra a falha sem novas tentativas', async ()
   assert.equal(fake.alertSends, before + 1);
   assert.ok(core.jobAlertStats().failed >= 1);
 });
+
+test('sem Gmail configurado, a pessoa envia pelo próprio e-mail e nada sai sozinho', async () => {
+  const id = newJob();
+  const sendsBefore = fake.sends;
+  setGmailService(null);
+  const approved = await post(`/api/opportunities/${id}/approve`);
+  assert.equal(approved.body.item.status, 'needs_action');
+  setGmailService(fake);
+  fake.authorized = true;
+  await post('/api/mail/sync');
+  assert.equal(fake.sends, sendsBefore, 'conectar o Gmail depois não dispara o que foi autorizado para envio manual');
+  const done = await post(`/api/opportunities/${id}/applied`);
+  assert.equal(done.body.item.status, 'submitted');
+  assert.match(done.body.item.submission_ref, /seu e-mail/);
+});
+
+test('aprovada na fila pode ir pelo próprio e-mail; envio já reservado não', async () => {
+  const sendsBefore = fake.sends;
+  fake.authorized = false;
+  const queued = newJob();
+  await post(`/api/opportunities/${queued}/approve`);
+  assert.equal((await post(`/api/opportunities/${queued}/manual`)).body.item.status, 'needs_action');
+  const claimed = newJob();
+  await post(`/api/opportunities/${claimed}/approve`);
+  core.claimSubmission(claimed, `<wnd.${claimed}.0123456789abcdef@wnd.net.br>`);
+  assert.notEqual((await post(`/api/opportunities/${claimed}/manual`)).status, 200);
+  assert.notEqual((await post(`/api/opportunities/${claimed}/applied`)).status, 200);
+  core.transition(claimed, 'needs_action', 'teste');
+  assert.notEqual((await post(`/api/opportunities/${claimed}/applied`)).status, 200, 'envio incerto não é marcado à mão');
+  fake.authorized = true;
+  await post('/api/mail/sync');
+  assert.equal(fake.sends, sendsBefore);
+});

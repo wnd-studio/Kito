@@ -10,7 +10,7 @@ Um aplicativo para Windows que reúne oportunidades de trabalho, tarefas, rotina
 
 [**Como usar**](#comece-aqui) · [**Funcionalidades**](#o-que-você-encontra-no-kito) · [**Desenvolvimento**](#para-desenvolvedores) · [**Guia completo**](docs/GUIA.md)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.3.8-252826?style=flat-square&labelColor=141615&color=D6FF44)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.3.9-252826?style=flat-square&labelColor=141615&color=D6FF44)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows-252826?style=flat-square&labelColor=141615)
 ![Tecnologias](https://img.shields.io/badge/Electron-Node.js%20%2B%20SQLite-252826?style=flat-square&labelColor=141615)
 

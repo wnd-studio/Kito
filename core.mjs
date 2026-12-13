@@ -361,15 +361,18 @@ const addDays = (iso, days) => new Date(Date.parse(iso) + days * 86400000).toISO
 export function markApplied(id) {
   const item=get(id);
   if (!item) throw Error('Oportunidade inexistente.');
-  if (item.status!=='needs_action' || item.channel==='email' || !item.decided_at) {
-    throw Error('Só candidaturas aprovadas para inscrição no site podem ser marcadas como enviadas.');
+  // E-mail só entra aqui se o Kito nunca reservou um envio (senão é a conciliação do Gmail).
+  const manualMail=item.channel==='email' && !item.outgoing_message_id;
+  if (item.status!=='needs_action' || (item.channel==='email' && !manualMail) || !item.decided_at) {
+    throw Error('Só candidaturas aprovadas e enviadas por você podem ser marcadas como enviadas.');
   }
   const at=now();
+  const note=manualMail?'Enviada pelo seu e-mail, confirmada pelo usuário.':'Inscrição concluída no site da vaga, confirmada pelo usuário.';
   const result=db.prepare(`UPDATE opportunities SET status='submitted',submitted_at=?,submission_ref=?,last_error=NULL,
     stage='',stage_at=?,follow_up_at=?,updated_at=? WHERE id=? AND status='needs_action'`)
-    .run(at,'Inscrição concluída no site da vaga, confirmada pelo usuário.',at,addDays(at,FOLLOW_UP_DAYS),at,id);
+    .run(at,note,at,addDays(at,FOLLOW_UP_DAYS),at,id);
   if (!result.changes) throw Error('O estado da candidatura mudou. Atualize a lista.');
-  event(id,'submitted','Inscrição concluída no site da vaga, confirmada pelo usuário.');
+  event(id,'submitted',note);
   return get(id);
 }
 

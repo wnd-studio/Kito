@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('wndWindow', {
   maximize: () => ipcRenderer.send('wnd:window-control', 'maximize'),
   close: () => ipcRenderer.send('wnd:window-control', 'close'),
   isMaximized: () => ipcRenderer.invoke('wnd:window-maximized'),
+  openResumeFolder: () => ipcRenderer.invoke('wnd:open-resume-folder'),
   onMaximizedChange: callback => {
     const listener = (_event, maximized) => callback(Boolean(maximized));
     ipcRenderer.on('wnd:window-maximized', listener);
