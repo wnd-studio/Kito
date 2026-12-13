@@ -391,13 +391,16 @@ async function createDesktopWindow() {
   const readPreferences = () => {
     try { return JSON.parse(readFileSync(preferencesFile(), 'utf8')) || {}; } catch { return {}; }
   };
+  const writePreferences = values => {
+    const temporary = `${preferencesFile()}.tmp`;
+    writeFileSync(temporary, JSON.stringify(values));
+    renameSync(temporary, preferencesFile());
+  };
   ipcMain.on('wnd:prefs-all', event => { event.returnValue = senderIsApp(event) ? readPreferences() : {}; });
   ipcMain.on('wnd:prefs-set', (event, key, value) => {
     if (!senderIsApp(event) || !/^kito\.\w{1,40}$/.test(key) || typeof value !== 'string' || value.length > 100000) return;
     try {
-      const temporary = `${preferencesFile()}.tmp`;
-      writeFileSync(temporary, JSON.stringify({ ...readPreferences(), [key]: value }));
-      renameSync(temporary, preferencesFile());
+      writePreferences({ ...readPreferences(), [key]: value });
     } catch (error) { console.error(`Preferências: ${error.message}`); }
   });
   ipcMain.handle('wnd:updates-check', async event => {
@@ -423,13 +426,25 @@ async function createDesktopWindow() {
   const { createCloudAuth } = await import('../cloud.mjs');
   const cloudAuth = createCloudAuth({ readSession: readCloudSession, writeSession: writeCloudSession, openBrowser: url => shell.openExternal(url) });
   const { createCloudBackup } = await import('../cloud-backup.mjs');
+  // Tudo que precisa voltar num computador novo além do banco e dos currículos.
   const cloudBackup = createCloudBackup({
     auth: cloudAuth,
     secrets: {
-      read: () => pluggyCredentials,
-      write: value => { savePluggyCredentials(value); pluggyCredentials = value; refreshPluggyProvider(); }
+      pluggy: {
+        read: () => pluggyCredentials,
+        write: value => {
+          const credentials = { clientId: value.clientId, clientSecret: value.clientSecret };
+          savePluggyCredentials(credentials); pluggyCredentials = credentials; refreshPluggyProvider();
+        }
+      },
+      groq: { read: () => groqKey, write: value => { saveGroqKey(value); groqKey = value; } },
+      gmail: { read: loadGmailCredentials, write: saveGmailCredentials },
+      prefs: { read: readPreferences, write: writePreferences },
+      startup: { read: () => loginSettings().enabled, write: () => { if (loginSettings().supported) setLoginEnabled(true); } }
     }
   });
+  let cloudTimer = null;
+  const syncCloudSoon = () => { clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudBackup.sync().catch(() => {}), 2000); };
   const syncCloud = () => cloudBackup.sync().catch(error => console.error(`Cópia na conta: ${error.message}`));
   if (!isolatedTestData) {
     setTimeout(syncCloud, 8000);
@@ -473,12 +488,14 @@ async function createDesktopWindow() {
     const valid = await validateGroqKey(key);
     saveGroqKey(valid);
     groqKey = valid;
+    syncCloudSoon();
     return { configured: true };
   });
   ipcMain.handle('wnd:ai-clear', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     rmSync(groqKeyFile(), { force: true });
     groqKey = null;
+    syncCloudSoon();
     return { configured: Boolean(process.env.GROQ_API_KEY) };
   });
   ipcMain.handle('wnd:bank-save', (event, data) => {
@@ -507,7 +524,7 @@ async function createDesktopWindow() {
   const { GmailService } = await import('../gmail.mjs');
   backend.setGmailService(new GmailService({
     readSettings: loadGmailCredentials,
-    writeSettings: saveGmailCredentials,
+    writeSettings: settings => { saveGmailCredentials(settings); syncCloudSoon(); },
     openBrowser: url => shell.openExternal(url)
   }), notifyRecruiterReply);
   localServer = backend.server;

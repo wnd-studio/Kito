@@ -1865,9 +1865,10 @@ function backupRow(){
   if(!backup?.signedIn)return '<div class="settings-row"><span><strong>Cópia na conta</strong><small>Verificando…</small></span></div>';
   if(backup.conflict)return `<div class="settings-row"><span><strong>Escolha qual cópia vale</strong><small>A conta já tem dados${backup.conflict.device?` salvos por ${escapeHTML(backup.conflict.device)}`:''}${backup.conflict.at?` em ${backupDate(backup.conflict.at)}`:''}, diferentes dos deste computador. Nada foi alterado.</small></span><span class="cloud-buttons"><button type="button" class="button primary" data-action="cloud-backup" data-value="cloud">Usar a cópia da conta</button><button type="button" class="button outline" data-action="cloud-backup" data-value="local">Manter os dados deste PC</button></span></div>`;
   const total=backup.counts;
-  const summary=total?` · ${countLabel(total.accounts,'conta de banco','contas de banco')}, ${countLabel(total.transactions,'lançamento','lançamentos')}, ${countLabel(total.jobs,'vaga','vagas')}`:'';
+  const skipped=backup.skippedFiles?` ${countLabel(backup.skippedFiles,'currículo ficou','currículos ficaram')} de fora por passar do limite de 5 MB por arquivo ou 15 MB no total.`:'';
+  const summary=total?` · ${countLabel(total.accounts,'conta de banco','contas de banco')}, ${countLabel(total.transactions,'lançamento','lançamentos')}, ${countLabel(total.jobs,'vaga','vagas')}, ${countLabel(total.resumes||0,'currículo','currículos')}`:'';
   const text=backup.error?escapeHTML(backup.error):backup.at?`Última cópia: ${backupDate(backup.at)}${summary}`:'Ainda sem cópia.';
-  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>A chave do Pluggy vai junto, para os bancos voltarem em outro PC. As da IA e do Gmail ficam só neste.</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
+  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>Vai tudo: dados, currículos, chaves do Pluggy, da IA e do Gmail e os ajustes.${skipped}</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
 }
 async function refreshBackup(){
   if(!window.wndCloud?.backupStatus)return;
@@ -1875,12 +1876,15 @@ async function refreshBackup(){
   if(JSON.stringify(backup)===JSON.stringify(state.cloudBackup))return;
   state.cloudBackup=backup;if(state.view==='settings')render();
 }
+// Recarrega para o tema e os outros ajustes que voltaram valerem na hora.
+function reloadRestored(){sessionStorage.setItem('kito.restored','1');location.reload();}
+if(sessionStorage.getItem('kito.restored')){sessionStorage.removeItem('kito.restored');setTimeout(()=>toast('Tudo voltou da sua conta.'),1500);}
 // Depois de entrar: num computador novo, os dados da conta já voltaram.
 async function afterSignIn(result){
   state.cloud=result;state.cloudBackup=result.backup||null;
   // Sempre relê: a cópia pode ter voltado no ciclo automático, antes desta resposta.
   await load({forceRender:true});
-  if(result.backup?.restored){toast('Seus dados voltaram da conta.');}
+  if(result.backup?.restored)return reloadRestored();
   else toast(result.backup?.conflict?'Você entrou. Escolha a cópia em Configurações.':'Você entrou na sua conta.');
 }
 function cloudPanel(){
@@ -1888,7 +1892,7 @@ function cloudPanel(){
   const user=state.cloud?.user;
   if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div>${backupRow()}</div>`;
   if(state.cloudBusy)return `<div class="settings-list"><div class="settings-row"><span><strong>Termine o login no navegador</strong><small>Abrimos a página do ${escapeHTML(PROVIDER_NAMES[state.cloudBusy])}. Depois volte para o Kito.</small></span><button type="button" class="button subtle" data-action="cloud-cancel">Cancelar</button></div></div>`;
-  return `<p class="panel-description">Entre para guardar os seus dados na conta, com finanças, bancos e a chave do Pluggy, e recuperar em outro computador.</p>
+  return `<p class="panel-description">Entre para guardar os seus dados na conta, com finanças, bancos, currículos e chaves, e não configurar de novo em outro computador.</p>
     <div class="settings-list"><div class="settings-row"><span><strong>Entrar no Kito</strong><small>Abre o seu navegador. O Kito não vê a sua senha.</small></span><span class="cloud-buttons">${providerButtons()}</span></div></div>`;
 }
 function syncPanel(){
@@ -2520,7 +2524,7 @@ document.addEventListener('click',async event=>{
     if(choice==='cloud'&&!await confirmKito('Trocar os dados deste computador pelos da conta? Antes, o Kito guarda uma cópia dos dados atuais na pasta backups.'))return;
     if(choice==='local'&&!await confirmKito('Substituir a cópia da conta pelos dados deste computador?'))return;
     state.cloudBackup=await window.wndCloud.backupSync(choice);
-    if(state.cloudBackup.restored)await load({forceRender:true});
+    if(state.cloudBackup.restored)return reloadRestored();
     render();toast(state.cloudBackup.error||(state.cloudBackup.conflict?'Escolha qual cópia vale.':'Cópia na conta atualizada.'),state.cloudBackup.error?'error':'success');
   });
   if(action==='cloud-cancel'){state.cloudBusy=null;state.cloud=await window.wndCloud.cancel();render();return;}

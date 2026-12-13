@@ -1,15 +1,19 @@
 // Cópia dos dados do PC na conta (Supabase, tabela kito_backups; ver supabase/schema.sql).
 // Uma cópia inteira por conta, com número de revisão: nunca sobrescreve em silêncio o que
-// outro computador salvou. A chave do Pluggy vai junto (em data.secrets), protegida só pelo RLS:
-// quem entra na conta consegue ler. Chaves do Groq e do Gmail e a senha da rede local não sobem.
+// outro computador salvou. Vai tudo, para quem entra não ter que configurar de novo: dados,
+// currículos (data.files), chaves do Pluggy, do Groq e do Gmail e ajustes (data.secrets).
+// A proteção é só o RLS: quem entra na conta consegue ler.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { CLOUD_KEY, CLOUD_URL } from './cloud.mjs';
-import { dbPath } from './core.mjs';
+import { dbPath, resumeFolder } from './core.mjs';
 import './hub.mjs'; // garante o esquema antes de ler
+import { syncAccount } from './sync.mjs';
+
+syncAccount(); // as tabelas da conta na rede local só nascem no primeiro uso
 
 // Ordem de gravação (pais antes dos filhos).
 const TABLES = [
@@ -17,8 +21,10 @@ const TABLES = [
   'hub_tasks', 'hub_routines', 'hub_routine_days', 'hub_transactions', 'finance_bills',
   'finance_bill_payments', 'finance_budgets', 'hub_spaces', 'hub_space_items', 'hub_shortcuts',
   'hub_health_meals', 'hub_health_sleep', 'hub_health_weights', 'hub_preferences',
-  'bank_items', 'bank_accounts', 'bank_transactions', 'bank_category_overrides'
+  'bank_items', 'bank_accounts', 'bank_transactions', 'bank_category_overrides', 'sync_account', 'sync_tokens'
 ];
+const RESUME_TYPES = new Set(['.pdf', '.doc', '.docx']);
+const FILE_LIMIT = 5 * 1024 * 1024, FILES_LIMIT = 15 * 1024 * 1024;
 // Contam como "tem dados do usuário"; o resto existe até numa instalação nova.
 const USER_TABLES = TABLES.filter(name => !['events', 'runs', 'hub_preferences'].includes(name));
 const LOCAL_PREFS = new Set(['automation_state', 'cloud_backup_state']);
@@ -39,9 +45,39 @@ export function exportData() {
     if (!exists(name)) continue;
     let rows = D().prepare(`SELECT * FROM ${name}`).all().map(row => ({ ...row }));
     if (name === 'hub_preferences') rows = rows.filter(row => !LOCAL_PREFS.has(row.key));
+    // O caminho do currículo muda de um computador para outro: vai só o nome do arquivo.
+    if (name === 'opportunities') rows = rows.map(row => ({ ...row, resume_path: inResumeFolder(row.resume_path) }));
     tables[name] = rows;
   }
   return { format: 'kito-desktop', version: 1, tables };
+}
+
+const inResumeFolder = path => path && resolve(dirname(resolve(resumeFolder(), path))) === resumeFolder() ? basename(path) : '';
+const validName = name => typeof name === 'string' && name === basename(name) && !/[\\/:]/.test(name) && RESUME_TYPES.has(extname(name).toLowerCase());
+
+function readResumes() {
+  const folder = resumeFolder(), files = [];
+  let total = 0, skipped = 0;
+  for (const name of readdirSync(folder).filter(validName).sort()) {
+    try {
+      const info = statSync(join(folder, name));
+      if (!info.isFile()) continue;
+      if (info.size > FILE_LIMIT || total + info.size > FILES_LIMIT) { skipped++; continue; }
+      total += info.size;
+      files.push({ name, data: readFileSync(join(folder, name)).toString('base64') });
+    } catch { skipped++; }
+  }
+  return { files, skipped };
+}
+
+// Só grava dentro da pasta de currículos e nunca por cima de um arquivo que já existe.
+function writeResumes(files) {
+  const folder = resumeFolder();
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!validName(file?.name) || typeof file.data !== 'string' || file.data.length > FILE_LIMIT * 2) continue;
+    const target = join(folder, file.name);
+    if (!existsSync(target)) writeFileSync(target, Buffer.from(file.data, 'base64'));
+  }
 }
 
 export const isEmpty = () => USER_TABLES.every(name => !exists(name) || !D().prepare(`SELECT 1 FROM ${name} LIMIT 1`).get()) &&
@@ -50,7 +86,8 @@ export const isEmpty = () => USER_TABLES.every(name => !exists(name) || !D().pre
 // Um registro restaurado nunca pode provocar envio neste computador.
 function safeRow(table, row, now) {
   if (table !== 'opportunities') return row;
-  const safe = { ...row, resume_path: '', notified_at: row.notified_at || now, desktop_notified_at: row.desktop_notified_at || now };
+  const resume = validName(row.resume_path) && existsSync(join(resumeFolder(), row.resume_path)) ? join(resumeFolder(), row.resume_path) : '';
+  const safe = { ...row, resume_path: resume, notified_at: row.notified_at || now, desktop_notified_at: row.desktop_notified_at || now };
   if (safe.status === 'approved') Object.assign(safe, { status: 'pending_review', decided_at: null });
   return safe;
 }
@@ -58,6 +95,7 @@ function safeRow(table, row, now) {
 export function importData(data) {
   if (data?.format !== 'kito-desktop' || data.version !== 1 || !data.tables) throw Error('A cópia da conta está em um formato que esta versão não conhece.');
   const db = D(), now = new Date().toISOString();
+  writeResumes(data.files);
   const present = TABLES.filter(name => exists(name) && Array.isArray(data.tables[name]));
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -100,22 +138,50 @@ const counts = data => ({
   accounts: data.tables.bank_accounts?.length || 0,
   transactions: (data.tables.bank_transactions?.length || 0) + (data.tables.hub_transactions?.length || 0),
   jobs: data.tables.opportunities?.length || 0,
+  resumes: data.files?.length || 0,
   tasks: data.tables.hub_tasks?.length || 0
 });
 const hashOf = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
-const validPluggy = value => [value?.clientId, value?.clientSecret].every(text => typeof text === 'string' && text.length > 0 && text.length <= 500);
+const text = (value, limit = 500) => typeof value === 'string' && value.length > 0 && value.length <= limit;
+const plain = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+// Formato aceito para cada chave ou ajuste, na ida e na volta.
+const VALID = {
+  pluggy: value => text(value?.clientId) && text(value?.clientSecret),
+  groq: value => text(value),
+  gmail: value => plain(value) && text(value.clientId, 1000) && JSON.stringify(value).length <= 20000,
+  prefs: value => plain(value) && Object.entries(value).every(([key, item]) => /^kito\.\w{1,40}$/.test(key) && typeof item === 'string') && JSON.stringify(value).length <= 200000,
+  startup: value => value === true
+};
 
-export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname(), onRestore = () => {}, secrets = { read: () => null, write: () => {} } }) {
+export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname(), onRestore = () => {}, secrets = {} }) {
   let running = null;
 
+  // secrets: { nome: { read, write } }. O que não estiver configurado aqui não sobe.
+  const current = name => {
+    try { const value = secrets[name]?.read(); return value && VALID[name](value) ? value : null; } catch { return null; }
+  };
   const snapshot = () => {
     const data = exportData();
-    const pluggy = secrets.read();
-    if (validPluggy(pluggy)) data.secrets = { pluggy: { clientId: pluggy.clientId, clientSecret: pluggy.clientSecret } };
+    const { files, skipped } = readResumes();
+    if (files.length) data.files = files;
+    if (skipped) data.skippedFiles = skipped;
+    for (const name of Object.keys(VALID)) {
+      const value = current(name);
+      if (value) (data.secrets ||= {})[name] = value;
+    }
     return data;
   };
-
+  function restoreSecrets(saved, replace) {
+    for (const name of Object.keys(VALID)) {
+      const value = saved?.[name];
+      if (!secrets[name] || !value || !VALID[name](value)) continue;
+      // Sozinho, só preenche o que falta; o que já existe neste PC só é trocado a pedido.
+      // Os ajustes de aparência voltam sempre, por cima dos de uma instalação nova.
+      if (name === 'prefs') secrets.prefs.write({ ...current('prefs'), ...value });
+      else if (replace || !current(name)) secrets[name].write(value);
+    }
+  }
   async function rest(query, { method = 'GET', body } = {}) {
     const token = await auth.accessToken();
     const response = await fetchImpl(`${CLOUD_URL}/rest/v1/kito_backups${query}`, {
@@ -137,7 +203,7 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
   const remoteHead = async userId => (await rest(`?${mine(userId)}&select=rev,device,updated_at`))[0] || null;
 
   function saved(userId, rev, data, extra = {}) {
-    const state = { userId, rev, hash: hashOf(data), at: new Date().toISOString(), counts: counts(data), ...extra };
+    const state = { userId, rev, hash: hashOf(data), at: new Date().toISOString(), counts: counts(data), skippedFiles: data.skippedFiles || 0, ...extra };
     writeState(state);
     return state;
   }
@@ -158,14 +224,12 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     return true;
   }
 
-  async function download(userId, replaceKey) {
+  async function download(userId, replace) {
     const row = (await rest(`?${mine(userId)}&select=rev,data`))[0];
     if (!row) throw Error('Não há cópia salva nesta conta.');
     localCopy();
     importData(row.data);
-    const pluggy = row.data.secrets?.pluggy;
-    // Sozinho, só preenche o que falta; a chave deste PC só é trocada a pedido.
-    if (validPluggy(pluggy) && (replaceKey || !validPluggy(secrets.read()))) secrets.write({ clientId: pluggy.clientId, clientSecret: pluggy.clientSecret });
+    restoreSecrets(row.data.secrets, replace);
     saved(userId, row.rev, snapshot(), { restoredAt: new Date().toISOString() });
     onRestore();
   }
@@ -207,6 +271,7 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
       signedIn: true,
       at: own ? state.at || '' : '',
       counts: own ? state.counts || null : null,
+      skippedFiles: own ? state.skippedFiles || 0 : 0,
       error: state.error || '',
       conflict: state.conflict?.userId === user.id ? { device: state.conflict.device, at: state.conflict.at } : null
     };

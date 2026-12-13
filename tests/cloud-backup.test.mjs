@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const folder = mkdtempSync(join(tmpdir(), 'kito-backup-'));
 process.env.VAGAS_DB_PATH = join(folder, 'vagas.sqlite');
+process.env.KITO_RESUME_DIR = join(folder, 'curriculos');
 const { createCloudBackup, exportData, importData, isEmpty } = await import('../cloud-backup.mjs');
 const { createCloudAuth } = await import('../cloud.mjs');
 
@@ -57,9 +58,7 @@ test('envia, não repete sem mudança, e restaura num banco vazio sem provocar e
   seed();
   const sent = await backup.sync();
   assert.equal(server.row.rev, 1);
-  assert.deepEqual(sent.counts, { accounts: 1, transactions: 1, jobs: 1, tasks: 1 });
-  assert.equal(server.row.data.tables.sync_account, undefined);
-  assert.equal(server.row.data.tables.sync_tokens, undefined);
+  assert.deepEqual(sent.counts, { accounts: 1, transactions: 1, jobs: 1, resumes: 0, tasks: 1 });
   const calls = server.calls.length;
   await backup.sync();
   assert.equal(server.calls.length, calls, 'sem mudança não chama o servidor');
@@ -125,30 +124,75 @@ test('só uma renovação de token por vez, gravada antes de usar', async () => 
   assert.equal(requests, 1);
 });
 
-test('chave do Pluggy vai junto, volta só onde falta, some quando é apagada e não aparece no estado', async () => {
+const memory = initial => {
+  const box = { value: initial, writes: 0 };
+  box.read = () => box.value;
+  box.write = value => { box.value = value; box.writes++; };
+  return box;
+};
+const full = () => ({
+  pluggy: memory({ clientId: 'cliente-teste', clientSecret: 'segredo-pluggy' }),
+  groq: memory('segredo-groq'),
+  gmail: memory({ clientId: 'gmail-cliente', clientSecret: 'segredo-gmail', refreshToken: 'segredo-refresh', email: 'a@exemplo.test' }),
+  prefs: memory({ 'kito.appearance': 'dark' }),
+  startup: memory(true)
+});
+const blank = () => ({ pluggy: memory(null), groq: memory(null), gmail: memory({}), prefs: memory({}), startup: memory(false) });
+
+test('computador novo recebe tudo: chaves, Gmail, currículo, ajustes e conta da rede local', async () => {
   const server = fakeServer();
-  let key = { clientId: 'cliente-teste', clientSecret: 'segredo-teste' };
-  const written = [];
-  const secrets = { read: () => key, write: value => { written.push(value); key = value; } };
+  const resume = join(process.env.KITO_RESUME_DIR, 'curriculo.pdf');
+  wipe();
+  db.exec('DELETE FROM sync_account; DELETE FROM sync_tokens');
+  seed();
+  db.prepare("UPDATE opportunities SET resume_path=? WHERE id='op-1'").run(resume);
+  writeFileSync(resume, 'conteudo do curriculo');
+  db.exec("INSERT INTO sync_account(id,email,salt,hash,created_at) VALUES(1,'a@exemplo.test','sal','hash','2026-01-01')");
+  const origin = full();
+  const first = createCloudBackup({ auth, fetchImpl: server.fetch, secrets: origin });
+  forgetState();
+  const sent = await first.sync();
+  assert.equal(sent.counts.resumes, 1);
+  const state = db.prepare("SELECT value FROM hub_preferences WHERE key='cloud_backup_state'").get().value;
+  assert.ok(!(state + JSON.stringify(first.status())).includes('segredo'));
+
+  wipe();
+  db.exec('DELETE FROM sync_account');
+  rmSync(resume);
+  forgetState();
+  const target = blank();
+  const restored = await createCloudBackup({ auth, fetchImpl: server.fetch, secrets: target }).sync();
+  assert.equal(restored.restored, true);
+  for (const name of Object.keys(origin)) assert.deepEqual(target[name].value, origin[name].value, name);
+  assert.equal(readFileSync(resume, 'utf8'), 'conteudo do curriculo');
+  assert.equal(db.prepare("SELECT resume_path FROM opportunities WHERE id='op-1'").get().resume_path, resume);
+  assert.equal(count('sync_account'), 1);
+  assert.equal(count('bank_transactions'), 1);
+  const core = await import('../core.mjs');
+  assert.equal(core.queue().length, 0, 'nada fica na fila de envio');
+  assert.equal(core.notifications().length, 0, 'nenhum aviso é reenviado');
+});
+
+test('não troca sozinho o que já existe, ignora arquivo perigoso e tira da cópia o que foi apagado', async () => {
+  const server = fakeServer();
+  const secrets = full();
   const backup = createCloudBackup({ auth, fetchImpl: server.fetch, secrets });
   forgetState();
   await backup.sync();
-  assert.equal(server.row.data.secrets.pluggy.clientSecret, 'segredo-teste');
-  const state = db.prepare("SELECT value FROM hub_preferences WHERE key='cloud_backup_state'").get().value;
-  assert.ok(!(state + JSON.stringify(backup.status())).includes('segredo-teste'));
-
-  key = null;
+  server.row.data.files.push({ name: '../fora.pdf', data: 'eA==' }, { name: 'virus.exe', data: 'eA==' });
   wipe();
   forgetState();
-  await backup.sync();
-  assert.equal(written.length, 1, 'restaura a chave num PC sem chave');
-  key = { clientId: 'outro', clientSecret: 'outro' };
-  wipe();
-  forgetState();
-  await backup.sync();
-  assert.equal(written.length, 1, 'não troca a chave deste PC sozinho');
+  const other = full();
+  other.pluggy.value = { clientId: 'outro', clientSecret: 'outro' };
+  await createCloudBackup({ auth, fetchImpl: server.fetch, secrets: other }).sync();
+  assert.equal(other.pluggy.writes, 0);
+  assert.equal(existsSync(join(folder, 'fora.pdf')), false);
+  assert.equal(existsSync(join(process.env.KITO_RESUME_DIR, 'virus.exe')), false);
 
-  key = null;
-  await backup.sync();
-  assert.equal(server.row.data.secrets, undefined);
+  secrets.gmail.value = {};
+  secrets.pluggy.value = null;
+  forgetState();
+  await backup.sync('local');
+  assert.equal(server.row.data.secrets.gmail, undefined);
+  assert.equal(server.row.data.secrets.pluggy, undefined);
 });
