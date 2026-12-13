@@ -95,6 +95,8 @@ Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem d
 - O versionamento de `package.json` (`wnd-vagas`) e o `productName` (`Kito`) são diferentes. Mantenha a diferença a menos que haja decisão de renomear.
 - `hub.mjs` e `core.mjs` abrem o mesmo arquivo SQLite com conexões separadas (WAL + busy_timeout). Mantenha essa convenção.
 
+- Conta na nuvem (v1.2.0): login Google/GitHub pelo Supabase (`cloud.mjs` no PC, `mobile/src/cloud.js` no celular), PKCE, retorno em `http://127.0.0.1:4519/auth/callback` e `br.net.wnd.kito://auth/callback` (os dois precisam estar em Redirect URLs no Supabase). Tokens ficam no processo principal (`cloud-session.bin`, safeStorage); só a chave publishable vai no código. Por enquanto é só login: falta a sincronização, que o usuário quer com TODOS os dados, inclusive finanças e conexões dos bancos; chaves (Pluggy, Groq, Gmail) só podem subir cifradas no aparelho.
+
 ## Antes de commitar
 
 1. `npm test` (e `cd mobile && npm test` se tocou no mobile).

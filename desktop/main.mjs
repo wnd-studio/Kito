@@ -260,6 +260,29 @@ function saveGroqKey(key) {
   }
 }
 
+function cloudSessionFile() {
+  return join(app.getPath('userData'), 'cloud-session.bin');
+}
+
+function readCloudSession() {
+  if (!existsSync(cloudSessionFile()) || !safeStorage.isEncryptionAvailable()) return null;
+  try { return JSON.parse(safeStorage.decryptString(readFileSync(cloudSessionFile()))); } catch { return null; }
+}
+
+function writeCloudSession(value) {
+  const file = cloudSessionFile();
+  if (!value) return rmSync(file, { force: true });
+  if (!safeStorage.isEncryptionAvailable()) throw Error('A proteção de credenciais do Windows está indisponível.');
+  mkdirSync(dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(temporary, safeStorage.encryptString(JSON.stringify(value)), { mode: 0o600 });
+    renameSync(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 function gmailCredentialsFile() {
   return join(app.getPath('userData'), 'gmail-credentials.bin');
 }
@@ -381,6 +404,27 @@ async function createDesktopWindow() {
   const { setGroqKeyProvider, validateGroqKey } = await import('../finance-assistant.mjs');
   let groqKey = loadGroqKey();
   setGroqKeyProvider(() => groqKey || process.env.GROQ_API_KEY);
+  const { createCloudAuth } = await import('../cloud.mjs');
+  const cloudAuth = createCloudAuth({ readSession: readCloudSession, writeSession: writeCloudSession, openBrowser: url => shell.openExternal(url) });
+  ipcMain.handle('wnd:cloud-status', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    return cloudAuth.status();
+  });
+  ipcMain.handle('wnd:cloud-signin', async (event, provider) => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    const result = await cloudAuth.signIn(provider);
+    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+    return result;
+  });
+  ipcMain.handle('wnd:cloud-signout', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    return cloudAuth.signOut();
+  });
+  ipcMain.handle('wnd:cloud-cancel', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    cloudAuth.cancel();
+    return cloudAuth.status();
+  });
   ipcMain.handle('wnd:ai-save', async (event, key) => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     const valid = await validateGroqKey(key);

@@ -6,6 +6,7 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Browser } from '@capacitor/browser';
 import { setupRubberBand } from './rubber.js';
+import { createCloudAuth } from './cloud.js';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { initialData, normalizeData, today, month, money, parseCents, safeUrl, billForMonth, newEntry,
@@ -366,7 +367,7 @@ function renderShortcuts() {
 function renderSettings() {
   const appearances = [['auto','Automático'],['light','Claro'],['dark','Escuro']];
   const accents = [['kito','Kito'],['blue','Azul'],['purple','Roxo'],['orange','Laranja'],['graphite','Grafite']];
-  return largeTitle('Configurações') + accountRow() +
+  return largeTitle('Configurações') + cloudRows() + accountRow() +
     group('Aparência', `<div class="setting-block"><div class="segmented" role="radiogroup" aria-label="Aparência">${appearances.map(([id,label]) => `<button type="button" role="radio" aria-checked="${data.settings.appearance === id}" data-appearance="${id}" class="${data.settings.appearance === id ? 'selected' : ''}">${label}</button>`).join('')}</div></div><div class="setting-block"><span class="setting-label">Cor de destaque</span><div class="swatches" role="radiogroup" aria-label="Cor de destaque">${accents.map(([id,label]) => `<button type="button" role="radio" aria-checked="${data.settings.accent === id}" data-accent="${id}" class="swatch-button accent-${id} ${data.settings.accent === id ? 'selected' : ''}"><span class="swatch-dot" aria-hidden="true">${icon('check', 14)}</span><small>${label}</small></button>`).join('')}</div></div>`,
       '', 'Automático acompanha o modo claro ou escuro do aparelho.') +
     group('Seus dados', `<button class="list-row nav-row" type="button" data-action="export">${tile('download', 'blue')}<span class="row-body"><strong>Exportar backup</strong><small>Salve uma cópia dos seus dados em JSON</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button><button class="list-row nav-row" type="button" data-action="import">${tile('upload', 'green')}<span class="row-body"><strong>Importar backup</strong><small>Restaure um arquivo do Kito Mobile</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button>`) +
@@ -433,12 +434,38 @@ function renderAccount() {
       ${field('email', 'E-mail', 'email', state.email, 'autocapitalize="none" autocomplete="username" required')}
       ${field('password', 'Senha', 'password', '', 'autocomplete="current-password" required')}</div>
       ${state.error ? `<p class="form-error" role="alert">${esc(state.error)}</p>` : ''}
-      <p class="group-foot">No Kito do computador, abra Configurações → Conta e celular, crie a conta e copie o endereço mostrado lá. Celular e computador precisam estar no mesmo Wi-Fi.</p>
+      <p class="group-foot">No Kito do computador, abra Configurações → Celular pela rede Wi-Fi, crie a conta e copie o endereço mostrado lá. Celular e computador precisam estar no mesmo Wi-Fi.</p>
       <button class="primary-button" type="submit">Entrar e sincronizar</button></form>`;
+}
+const PROVIDER_NAMES = {google: 'Google', github: 'GitHub'};
+const cloud = createCloudAuth({
+  storage: {
+    get: async key => (await Preferences.get({key})).value,
+    set: async (key, value) => { await Preferences.set({key, value}); }
+  },
+  openUrl: url => Browser.open({url})
+});
+function cloudRows() {
+  if (!native) return group('Sua conta', '<div class="list-row"><span class="row-body"><strong>Login no app instalado</strong><small>Entrar com Google ou GitHub funciona no app para Android e iPhone.</small></span></div>');
+  const user = cloud.user();
+  if (user) return group('Sua conta', `<div class="list-row">${tile('check', 'green')}<span class="row-body"><strong>${esc(user.name || user.email)}</strong><small>${esc(user.email)} · ${esc(PROVIDER_NAMES[user.provider] || user.provider)}</small></span></div>
+    <button class="list-row nav-row" type="button" data-action="cloud-signout"><span class="row-body"><strong>Sair</strong><small>Os dados continuam neste aparelho</small></span></button>`, '', 'A cópia dos seus dados na conta ainda não está disponível.');
+  return group('Sua conta', `<button class="list-row nav-row" type="button" data-action="cloud-signin" data-value="google">${tile('link', 'blue')}<span class="row-body"><strong>Entrar com Google</strong></span></button>
+    <button class="list-row nav-row" type="button" data-action="cloud-signin" data-value="github">${tile('link', 'blue')}<span class="row-body"><strong>Entrar com GitHub</strong></span></button>`, '', 'A cópia dos dados na conta chega numa próxima atualização.');
+}
+async function finishCloudLogin(url) {
+  try {
+    if (!await cloud.handleUrl(url)) return;
+    notify('Você entrou na sua conta.');
+  } catch (error) {
+    notify(error.message || 'Não foi possível entrar.');
+  }
+  Browser.close().catch(() => {});
+  if (page === 'settings') render();
 }
 function accountRow() {
   const state = syncState();
-  return group('Conta', `<button class="list-row nav-row" type="button" data-nav="account">${tile('link', isLoggedIn() ? 'green' : 'blue')}<span class="row-body"><strong>${isLoggedIn() ? esc(state.email) : 'Entrar na conta do Kito'}</strong><small>${isLoggedIn() ? `Sincronizado: ${esc(when(state.last))}` : 'Sincronize com o Kito do computador'}</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button>`);
+  return group('Computador (Wi-Fi)', `<button class="list-row nav-row" type="button" data-nav="account">${tile('link', isLoggedIn() ? 'green' : 'blue')}<span class="row-body"><strong>${isLoggedIn() ? esc(state.email) : 'Entrar na conta do Kito'}</strong><small>${isLoggedIn() ? `Sincronizado: ${esc(when(state.last))}` : 'Sincronize com o Kito do computador'}</small></span><span class="row-chevron">${icon('chevron', 16)}</span></button>`);
 }
 document.addEventListener('submit', async event => {
   const loginForm = event.target.closest('form[data-login]');
@@ -694,6 +721,15 @@ document.addEventListener('click', async event => {
     return;
   }
   if (target.dataset.action === 'sync-now') { await runSync({manual: true}); return; }
+  if (target.dataset.action === 'cloud-signin') {
+    try { await cloud.signIn(target.dataset.value); }
+    catch (error) { notify(error.message || 'Não foi possível abrir o login.'); }
+    return;
+  }
+  if (target.dataset.action === 'cloud-signout') {
+    if (!await confirmAction('Os dados continuam neste aparelho.', 'Sair')) return;
+    await cloud.signOut(); render(); notify('Você saiu da conta.'); return;
+  }
   if (target.dataset.action === 'sign-out') {
     if (!await confirmAction('Os dados continuam neste aparelho, mas deixam de sincronizar.', 'Sair')) return;
     await logout(); await saveSync(native); render(); notify('Você saiu da conta.'); return;
@@ -766,7 +802,12 @@ async function start() {
     return;
   }
   await loadSync(native);
+  if (native) await cloud.load().catch(() => null);
   render();
+  if (native) {
+    App.addListener('appUrlOpen', ({url}) => finishCloudLogin(url));
+    App.getLaunchUrl().then(launch => { if (launch?.url) finishCloudLogin(launch.url); }).catch(() => {});
+  }
   const boot = document.getElementById('boot');
   if (boot) { boot.classList.add('is-done'); setTimeout(() => boot.remove(), 400); }
   runSync();

@@ -1,6 +1,6 @@
 {
   "name": "wnd-vagas",
-  "version": "1.1.16",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -24,6 +24,7 @@
       "desktop/**/*",
       "public/**/*",
       "server.mjs",
+      "cloud.mjs",
       "core.mjs",
       "gmail.mjs",
       "application-prep.mjs",

@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('wndWindow', {
   setStartup: enabled => ipcRenderer.invoke('wnd:startup-set', enabled)
 });
 
+contextBridge.exposeInMainWorld('wndCloud', {
+  status: () => ipcRenderer.invoke('wnd:cloud-status'),
+  signIn: provider => ipcRenderer.invoke('wnd:cloud-signin', provider),
+  signOut: () => ipcRenderer.invoke('wnd:cloud-signout'),
+  cancel: () => ipcRenderer.invoke('wnd:cloud-cancel')
+});
+
 contextBridge.exposeInMainWorld('wndAssistant', {
   saveKey: key => ipcRenderer.invoke('wnd:ai-save', key),
   clearKey: () => ipcRenderer.invoke('wnd:ai-clear')

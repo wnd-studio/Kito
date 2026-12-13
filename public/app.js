@@ -32,6 +32,7 @@ if(window.wndWindow?.checkUpdates){
   setInterval(()=>checkKitoUpdates(),60*60*1000);
 }
 
+if (window.wndCloud) window.wndCloud.status().then(cloud => { state.cloud = cloud; if (state.view === 'settings') render(); }).catch(() => {});
 if (window.wndWindow?.startupStatus) {
   window.wndWindow.startupStatus().then(status => {
     state.startup = status;
@@ -1807,6 +1808,15 @@ const formatBytes = v=>`${(Number(v||0)/1024**3).toLocaleString('pt-BR',{maximum
 const uptime = s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${h}h ${m}min`;};
 function pcView(){const p=state.pc;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
 function shortcutsView(){const links=state.hub.shortcuts;return `${pageHeading('Atalhos','Seus links mais usados, reunidos num só lugar.',button('Adicionar atalho','add-shortcut'))}<div class="shortcut-grid">${links.length?links.map(s=>`<article class="shortcut-card"><div class="shortcut-symbol">${icon('link',24)}</div><div><h2>${text(s.label)}</h2><p>${text(new URL(s.url).hostname)}</p></div><div class="shortcut-actions"><a href="${escapeHTML(s.url)}" class="button outline" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',15)}</a><button class="quiet-icon" data-action="delete-shortcut" data-id="${s.id}" aria-label="Excluir atalho ${escapeHTML(s.label)}">${icon('trash',17)}</button></div></article>`).join(''):`<div class="panel">${empty('Nenhum atalho ainda','Adicione os sites e ferramentas que usa com frequência.','add-shortcut','Criar atalho')}</div>`}</div>`;}
+const PROVIDER_NAMES={google:'Google',github:'GitHub'};
+function cloudPanel(){
+  if(!window.wndCloud)return '<p class="panel-description">O login com Google ou GitHub funciona no aplicativo para Windows.</p>';
+  const user=state.cloud?.user;
+  if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}. A cópia dos seus dados na conta ainda não está disponível.</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div></div>`;
+  if(state.cloudBusy)return `<div class="settings-list"><div class="settings-row"><span><strong>Termine o login no navegador</strong><small>Abrimos a página do ${escapeHTML(PROVIDER_NAMES[state.cloudBusy])}. Depois volte para o Kito.</small></span><button type="button" class="button subtle" data-action="cloud-cancel">Cancelar</button></div></div>`;
+  return `<p class="panel-description">Entre para ligar o Kito à sua conta. A cópia dos dados na conta chega numa próxima atualização.</p>
+    <div class="settings-list"><div class="settings-row"><span><strong>Entrar no Kito</strong><small>Abre o seu navegador. O Kito não vê a sua senha.</small></span><span class="cloud-buttons"><button type="button" class="button primary" data-action="cloud-signin" data-value="google">Entrar com Google</button> <button type="button" class="button outline" data-action="cloud-signin" data-value="github">Entrar com GitHub</button></span></div></div>`;
+}
 function syncPanel(){
   const sync=state.sync||{};
   if(!sync.account)return `<p class="panel-description">Crie uma conta para ver no celular as mesmas tarefas, rotina, finanças, espaços e atalhos do Kito. O celular entra com este e-mail e senha e troca os dados com este computador pela sua rede Wi-Fi.</p>
@@ -1829,7 +1839,10 @@ function settingsView(){
     <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong><small>${theme.detail}</small></button>`).join('')}</div>
     <div class="accent-row"><span><strong>Cor de destaque</strong><small>Usada em botões, seleção e progresso.</small></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>
   </section>
-  <section class="panel settings-panel sync-panel">${cardHeading('Conta e celular')}
+  <section class="panel settings-panel cloud-panel">${cardHeading('Sua conta')}
+    ${cloudPanel()}
+  </section>
+  <section class="panel settings-panel sync-panel">${cardHeading('Celular pela rede Wi-Fi')}
     ${syncPanel()}
   </section>
   <section class="panel settings-panel automation-panel">${cardHeading('Automação em segundo plano')}
@@ -2420,6 +2433,19 @@ document.addEventListener('click',async event=>{
     await api(`/api/health/meals/${target.dataset.id}/delete`,{});await load();toast('Refeição removida.');
   });
   if(action==='assistant-ask')return askKito(target.dataset.value);
+  if(action==='cloud-signin'){
+    const provider=target.dataset.value;
+    state.cloudBusy=provider;render();
+    try{state.cloud=await window.wndCloud.signIn(provider);toast('Você entrou na sua conta.');}
+    catch(error){const message=String(error.message||'').replace(/^Error invoking remote method '[^']+': (Error: )?/,'');if(!/novo login|cancelado/i.test(message))toast(message,'error');}
+    finally{if(state.cloudBusy===provider){state.cloudBusy=null;render();}}
+    return;
+  }
+  if(action==='cloud-cancel'){state.cloudBusy=null;state.cloud=await window.wndCloud.cancel();render();return;}
+  if(action==='cloud-signout')return withBusy(target,async()=>{
+    if(!await confirmKito('Sair da conta neste computador? Os dados daqui não são apagados.'))return;
+    state.cloud=await window.wndCloud.signOut();render();toast('Você saiu da conta.');
+  });
   if(action==='remove-sync-account')return withBusy(target,async()=>{
     if(!await confirmKito('Remover a conta? Os celulares conectados deixam de sincronizar. Os dados do computador não são apagados.'))return;
     state.sync=await api('/api/sync/remove',{});await load({forceRender:true});toast('Conta removida.');
