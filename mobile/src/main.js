@@ -472,8 +472,54 @@ async function runBackup(choice) {
   if (page === 'settings' && !editor.open && JSON.stringify(status) !== before) render();
   return status;
 }
+// Senha da cópia: criar, ou digitar a que já protege a cópia da conta.
+function openPassphraseGate(mode) {
+  if (document.querySelector('.pass-gate')) return;
+  const create = mode === 'create';
+  const gate = document.createElement('dialog');
+  gate.className = 'login-gate pass-gate';
+  gate.setAttribute('aria-labelledby', 'pass-title');
+  const input = (name, label) => `<label class="gate-field"><span>${label}</span><input type="password" name="${name}" maxlength="200" autocomplete="${create ? 'new-password' : 'current-password'}"></label>`;
+  gate.innerHTML = `<form class="gate-card" data-pass-form novalidate><div class="gate-mark" aria-hidden="true"><img src="/kito-mark.png" alt=""></div>
+    <h1 id="pass-title">${create ? 'Proteja a sua cópia' : 'Senha da cópia'}</h1>
+    <p>${create ? 'Seus dados sobem cifrados com esta senha. Ninguém mais consegue ler. Se esquecer, a cópia da conta não pode ser recuperada.' : 'Digite a senha que você criou para trazer os dados da conta.'}</p>
+    ${input('passphrase', create ? 'Crie uma senha (8 caracteres ou mais)' : 'Senha')}${create ? input('again', 'Repita a senha') : ''}
+    <p class="gate-error" role="alert" hidden></p>
+    <button type="submit" class="primary-button">${create ? 'Salvar com esta senha' : 'Trazer meus dados'}</button>
+    ${create ? '' : '<button type="button" class="gate-skip" data-pass="reset">Esqueci a senha</button>'}
+    <button type="button" class="gate-skip" data-pass="later">Agora não</button></form>`;
+  const form = gate.querySelector('form'), error = gate.querySelector('.gate-error');
+  const fail = message => { error.textContent = message; error.hidden = false; };
+  const close = () => { gate.close(); gate.remove(); render(); };
+  gate.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  gate.addEventListener('click', async event => {
+    const button = event.target.closest('button[data-pass]');
+    if (!button) return;
+    event.stopPropagation();
+    if (button.dataset.pass === 'later') return close();
+    // O confirmAction fica atrás deste diálogo, então a confirmação é um segundo toque.
+    if (!button.dataset.sure) { button.dataset.sure = '1'; button.textContent = 'Tocar de novo apaga a cópia da conta'; return; }
+    try { await backup.reset(); gate.close(); gate.remove(); openPassphraseGate('create'); }
+    catch (reason) { fail(reason.message); }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); event.stopPropagation();
+    const {passphrase, again} = Object.fromEntries(new FormData(form).entries());
+    if (passphrase.length < 8) return fail('Use pelo menos 8 caracteres.');
+    if (create && passphrase !== again) return fail('As duas senhas não são iguais.');
+    const submit = form.querySelector('[type=submit]'); submit.disabled = true; error.hidden = true;
+    try {
+      const status = await backup.setPassphrase(passphrase);
+      close();
+      notify(status.error || (status.conflict ? 'Escolha qual cópia vale.' : 'Sua cópia está protegida.'));
+    } catch (reason) { submit.disabled = false; fail(reason.message); }
+  });
+  document.body.appendChild(gate);
+  gate.showModal();
+}
 function backupRows() {
   const status = backup.status();
+  if (status.locked) return `<button class="list-row nav-row" type="button" data-action="backup-passphrase"><span class="row-body"><strong>${status.locked === 'create' ? 'Criar senha da cópia' : 'Digitar senha da cópia'}</strong><small>Nada sobe para a conta sem ela.</small></span></button>`;
   if (status.conflict) return `<div class="list-row"><span class="row-body"><strong>Escolha qual cópia vale</strong><small>A conta já tem dados diferentes dos deste aparelho. Nada foi alterado.</small></span></div>
     <button class="list-row nav-row" type="button" data-action="backup-cloud"><span class="row-body"><strong>Usar a cópia da conta</strong></span></button>
     <button class="list-row nav-row" type="button" data-action="backup-local"><span class="row-body"><strong>Manter os dados deste aparelho</strong></span></button>`;
@@ -529,8 +575,9 @@ async function finishCloudLogin(url) {
     if (!await cloud.handleUrl(url)) return;
     closeLoginGate();
     notify('Você entrou na sua conta.');
-    await runBackup();
+    const status = await runBackup();
     render();
+    if (status.locked) openPassphraseGate(status.locked);
   } catch (error) {
     cloudError(error.message || 'Não foi possível entrar.');
   }
@@ -803,6 +850,7 @@ document.addEventListener('click', async event => {
     return;
   }
   if (target.dataset.action === 'sync-now') { await runSync({manual: true}); return; }
+  if (target.dataset.action === 'backup-passphrase') { openPassphraseGate(backup.status().locked || 'unlock'); return; }
   if (target.dataset.action === 'backup-now' || target.dataset.action === 'backup-cloud' || target.dataset.action === 'backup-local') {
     const choice = {'backup-cloud': 'cloud', 'backup-local': 'local'}[target.dataset.action];
     if (choice === 'cloud' && !await confirmAction('Os dados deste aparelho serão trocados pelos da conta.', 'Trocar')) return;
@@ -817,7 +865,7 @@ document.addEventListener('click', async event => {
   }
   if (target.dataset.action === 'cloud-signout') {
     if (!await confirmAction('Os dados continuam neste aparelho.', 'Sair')) return;
-    await cloud.signOut(); render(); notify('Você saiu da conta.'); return;
+    await backup.forget(); await cloud.signOut(); render(); notify('Você saiu da conta.'); return;
   }
   if (target.dataset.action === 'sign-out') {
     if (!await confirmAction('Os dados continuam neste aparelho, mas deixam de sincronizar.', 'Sair')) return;

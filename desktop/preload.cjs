@@ -28,7 +28,9 @@ contextBridge.exposeInMainWorld('wndCloud', {
   cancel: () => ipcRenderer.invoke('wnd:cloud-cancel'),
   skip: () => ipcRenderer.invoke('wnd:cloud-skip'),
   backupStatus: () => ipcRenderer.invoke('wnd:cloud-backup-status'),
-  backupSync: choice => ipcRenderer.invoke('wnd:cloud-backup-sync', choice)
+  backupSync: choice => ipcRenderer.invoke('wnd:cloud-backup-sync', choice),
+  backupPassphrase: passphrase => ipcRenderer.invoke('wnd:cloud-backup-passphrase', passphrase),
+  backupReset: () => ipcRenderer.invoke('wnd:cloud-backup-reset')
 });
 
 contextBridge.exposeInMainWorld('wndAssistant', {

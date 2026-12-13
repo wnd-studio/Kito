@@ -1833,6 +1833,49 @@ function closeLoginGate(){
   if(!loginGate)return;
   const after=loginGate.after;loginGate.close();loginGate.remove();loginGate=null;after?.();
 }
+// Senha da cópia: criar (conta sem cópia protegida) ou digitar (computador novo).
+function openPassphraseGate(mode,after){
+  const gate=document.createElement('dialog');
+  gate.className='login-gate';gate.setAttribute('aria-labelledby','pass-title');
+  const create=mode==='create';
+  const input=(name,label)=>`<label class="form-field"><span>${label}</span><input type="password" name="${name}" required minlength="8" maxlength="200" autocomplete="${create?'new-password':'current-password'}"></label>`;
+  gate.innerHTML=`<form class="gate-card" novalidate><div class="gate-mark" aria-hidden="true"><img src="/kito-mark.png" alt=""></div>
+    <h1 id="pass-title">${create?'Proteja a sua cópia':'Senha da cópia'}</h1>
+    <p>${create?'Seus dados sobem para a conta cifrados com esta senha. Ninguém mais consegue ler. Se você esquecer a senha, a cópia da conta não pode ser recuperada.':'Digite a senha que você criou para trazer os dados da sua conta.'}</p>
+    ${input('passphrase',create?'Crie uma senha (8 caracteres ou mais)':'Senha')}${create?input('again','Repita a senha'):''}
+    <p class="gate-error" role="alert" hidden></p>
+    <button type="submit" class="button primary">${create?'Salvar com esta senha':'Trazer meus dados'}</button>
+    ${create?'':'<button type="button" class="gate-skip" data-pass="reset">Esqueci a senha</button>'}
+    <button type="button" class="gate-skip" data-pass="later">Agora não</button></form>`;
+  const form=gate.querySelector('form'),error=gate.querySelector('.gate-error');
+  const fail=message=>{error.textContent=message;error.hidden=false;};
+  const close=()=>{gate.close();gate.remove();after?.();};
+  gate.addEventListener('cancel',event=>{event.preventDefault();close();});
+  gate.addEventListener('click',async event=>{
+    const button=event.target.closest('button[data-pass]');if(!button)return;
+    event.stopPropagation();
+    if(button.dataset.pass==='later')return close();
+    if(!await confirmKito('Apagar a cópia guardada na conta? Não dá para desfazer. Os dados deste computador continuam aqui.'))return;
+    try{state.cloudBackup=await window.wndCloud.backupReset();gate.close();gate.remove();openPassphraseGate('create',after);}
+    catch(reason){fail(cloudMessage(reason));}
+  });
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();event.stopPropagation();
+    const {passphrase,again}=Object.fromEntries(new FormData(form).entries());
+    if(passphrase.length<8)return fail('Use pelo menos 8 caracteres.');
+    if(create&&passphrase!==again)return fail('As duas senhas não são iguais.');
+    const submit=form.querySelector('[type=submit]');submit.disabled=true;error.hidden=true;
+    try{
+      state.cloudBackup=await window.wndCloud.backupPassphrase(passphrase);
+      if(state.cloudBackup.restored)return reloadRestored();
+      close();render();
+      toast(state.cloudBackup.error||(state.cloudBackup.conflict?'Escolha a cópia em Configurações.':'Sua cópia está protegida.'),state.cloudBackup.error?'error':'success');
+    }catch(reason){submit.disabled=false;fail(cloudMessage(reason));}
+  });
+  document.body.appendChild(gate);
+  gate.showModal();
+  gate.querySelector('input').focus();
+}
 async function openLoginGate(after){
   if(!window.wndCloud)return after?.();
   try{state.cloud=await window.wndCloud.status();}catch{return after?.();}
@@ -1848,7 +1891,13 @@ async function openLoginGate(after){
     if(button.dataset.gate==='cancel'){state.cloudBusy=null;await window.wndCloud.cancel();return drawLoginGate();}
     const provider=button.dataset.provider;if(!provider)return;
     state.cloudBusy=provider;loginGate.dataset.error='';drawLoginGate();
-    try{const result=await window.wndCloud.signIn(provider);state.cloudBusy=null;await afterSignIn(result);closeLoginGate();render();}
+    try{
+      const result=await window.wndCloud.signIn(provider);state.cloudBusy=null;await afterSignIn(result);
+      // A senha da cópia vem antes da entrevista: num computador novo, os dados voltam primeiro.
+      const mode=result.backup?.locked,next=loginGate.after;
+      if(mode)loginGate.after=()=>openPassphraseGate(mode,next);
+      closeLoginGate();render();
+    }
     catch(error){
       if(state.cloudBusy!==provider||!loginGate)return;
       state.cloudBusy=null;loginGate.dataset.error=cloudMessage(error);drawLoginGate();
@@ -1863,12 +1912,13 @@ const countLabel=(n,one,many)=>`${n} ${n===1?one:many}`;
 function backupRow(){
   const backup=state.cloudBackup;
   if(!backup?.signedIn)return '<div class="settings-row"><span><strong>Cópia na conta</strong><small>Verificando…</small></span></div>';
+  if(backup.locked)return `<div class="settings-row"><span><strong>Cópia na conta pausada</strong><small>${backup.locked==='create'?'Crie a senha da cópia. Nada sobe para a conta sem ela.':'Digite a senha da cópia para salvar e trazer os dados.'}</small></span><button type="button" class="button outline" data-action="cloud-passphrase">${backup.locked==='create'?'Criar senha':'Digitar senha'}</button></div>`;
   if(backup.conflict)return `<div class="settings-row"><span><strong>Escolha qual cópia vale</strong><small>A conta já tem dados${backup.conflict.device?` salvos por ${escapeHTML(backup.conflict.device)}`:''}${backup.conflict.at?` em ${backupDate(backup.conflict.at)}`:''}, diferentes dos deste computador. Nada foi alterado.</small></span><span class="cloud-buttons"><button type="button" class="button primary" data-action="cloud-backup" data-value="cloud">Usar a cópia da conta</button><button type="button" class="button outline" data-action="cloud-backup" data-value="local">Manter os dados deste PC</button></span></div>`;
   const total=backup.counts;
   const skipped=backup.skippedFiles?` ${countLabel(backup.skippedFiles,'currículo ficou','currículos ficaram')} de fora por passar do limite de 5 MB por arquivo ou 15 MB no total.`:'';
   const summary=total?` · ${countLabel(total.accounts,'conta de banco','contas de banco')}, ${countLabel(total.transactions,'lançamento','lançamentos')}, ${countLabel(total.jobs,'vaga','vagas')}, ${countLabel(total.resumes||0,'currículo','currículos')}`:'';
   const text=backup.error?escapeHTML(backup.error):backup.at?`Última cópia: ${backupDate(backup.at)}${summary}`:'Ainda sem cópia.';
-  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>Vai tudo: dados, currículos, chaves do Pluggy, da IA e do Gmail e os ajustes.${skipped}</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
+  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>Vai tudo, cifrado com a sua senha da cópia: dados, currículos, chaves do Pluggy, da IA e do Gmail e os ajustes.${skipped}</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
 }
 async function refreshBackup(){
   if(!window.wndCloud?.backupStatus)return;
@@ -1885,7 +1935,7 @@ async function afterSignIn(result){
   // Sempre relê: a cópia pode ter voltado no ciclo automático, antes desta resposta.
   await load({forceRender:true});
   if(result.backup?.restored)return reloadRestored();
-  else toast(result.backup?.conflict?'Você entrou. Escolha a cópia em Configurações.':'Você entrou na sua conta.');
+  else if(!result.backup?.locked)toast(result.backup?.conflict?'Você entrou. Escolha a cópia em Configurações.':'Você entrou na sua conta.');
 }
 function cloudPanel(){
   if(!window.wndCloud)return '<p class="panel-description">O login com Google ou GitHub funciona no aplicativo para Windows.</p>';
@@ -2531,7 +2581,7 @@ document.addEventListener('click',async event=>{
   if(action==='cloud-signin'){
     const provider=target.dataset.value;
     state.cloudBusy=provider;render();
-    try{await afterSignIn(await window.wndCloud.signIn(provider));}
+    try{const result=await window.wndCloud.signIn(provider);await afterSignIn(result);if(result.backup?.locked)openPassphraseGate(result.backup.locked);}
     catch(error){const message=cloudMessage(error);if(!/novo login|cancelado/i.test(message))toast(message,'error');}
     finally{if(state.cloudBusy===provider){state.cloudBusy=null;render();}}
     return;
@@ -2544,6 +2594,7 @@ document.addEventListener('click',async event=>{
     if(state.cloudBackup.restored)return reloadRestored();
     render();toast(state.cloudBackup.error||(state.cloudBackup.conflict?'Escolha qual cópia vale.':'Cópia na conta atualizada.'),state.cloudBackup.error?'error':'success');
   });
+  if(action==='cloud-passphrase')return openPassphraseGate(state.cloudBackup?.locked||'unlock');
   if(action==='cloud-cancel'){state.cloudBusy=null;state.cloud=await window.wndCloud.cancel();render();return;}
   if(action==='cloud-signout')return withBusy(target,async()=>{
     if(!await confirmKito('Sair da conta neste computador? Os dados daqui não são apagados.'))return;

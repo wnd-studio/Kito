@@ -2,7 +2,9 @@
 // Uma cópia inteira por conta, com número de revisão: nunca sobrescreve em silêncio o que
 // outro computador salvou. Vai tudo, para quem entra não ter que configurar de novo: dados,
 // currículos (data.files), chaves do Pluggy, do Groq e do Gmail e ajustes (data.secrets).
-// A proteção é só o RLS: quem entra na conta consegue ler.
+// Tudo sobe cifrado com a senha da cópia (public/vault.js): sem a senha nada é enviado, e
+// quem administra o servidor não consegue ler. Cópias antigas, sem cifra, ainda são lidas
+// e regravadas cifradas.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -11,6 +13,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import { CLOUD_KEY, CLOUD_URL } from './cloud.mjs';
 import { dbPath, resumeFolder } from './core.mjs';
 import './hub.mjs'; // garante o esquema antes de ler
+import { checkPassphrase, deriveKey, isSealed, open, seal, WRONG_PASSPHRASE } from './public/vault.js';
 import { syncAccount } from './sync.mjs';
 
 syncAccount(); // as tabelas da conta na rede local só nascem no primeiro uso
@@ -154,8 +157,18 @@ const VALID = {
   startup: value => value === true
 };
 
-export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname(), onRestore = () => {}, secrets = {} }) {
+const memoryVault = () => { let value = null; return { read: () => value, write: next => { value = next; } }; };
+
+// vault: guarda neste aparelho a chave derivada da senha da cópia ({ userId, key, salt, iter }).
+export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname(), onRestore = () => {}, secrets = {}, vault = memoryVault(), iterations }) {
   let running = null;
+
+  const keyFor = userId => { const held = vault.read(); return held?.userId === userId && held.key ? held : null; };
+  // Sem a chave certa: 'create' (criar a senha) ou 'unlock' (digitar a que já protege a cópia).
+  function lock(userId, mode) {
+    vault.write(null);
+    writeState({ ...readState(), error: '', lock: { userId, mode } });
+  }
 
   // secrets: { nome: { read, write } }. O que não estiver configurado aqui não sobe.
   const current = name => {
@@ -200,7 +213,9 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     throw Error(data?.message || `O servidor da conta respondeu ${response.status}.`);
   }
   const mine = userId => `user_id=eq.${encodeURIComponent(userId)}&kind=eq.desktop`;
-  const remoteHead = async userId => (await rest(`?${mine(userId)}&select=rev,device,updated_at`))[0] || null;
+  const remoteHead = async userId => (await rest(`?${mine(userId)}&select=rev,device,updated_at,format:data->>format,salt:data->>salt`))[0] || null;
+  // A cópia passou a ser protegida por outra senha (criada ou trocada em outro computador).
+  const otherKey = (remote, held) => remote?.format === 'kito-enc' && remote.salt !== held.salt;
 
   function saved(userId, rev, data, extra = {}) {
     const state = { userId, rev, hash: hashOf(data), at: new Date().toISOString(), counts: counts(data), skippedFiles: data.skippedFiles || 0, ...extra };
@@ -215,7 +230,7 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
 
   // Envia com a revisão esperada; devolve false se outro aparelho gravou antes.
   async function upload(userId, expected, data) {
-    const row = { rev: (expected || 0) + 1, device, data, updated_at: new Date().toISOString() };
+    const row = { rev: (expected || 0) + 1, device, data: await seal(data, keyFor(userId)), updated_at: new Date().toISOString() };
     const rows = expected
       ? await rest(`?${mine(userId)}&rev=eq.${expected}&select=rev`, { method: 'PATCH', body: row })
       : await rest('?select=rev', { method: 'POST', body: { ...row, user_id: userId, kind: 'desktop' } });
@@ -227,23 +242,32 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
   async function download(userId, replace) {
     const row = (await rest(`?${mine(userId)}&select=rev,data`))[0];
     if (!row) throw Error('Não há cópia salva nesta conta.');
+    const content = isSealed(row.data) ? await open(row.data, keyFor(userId)) : row.data;
     localCopy();
-    importData(row.data);
-    restoreSecrets(row.data.secrets, replace);
+    importData(content);
+    restoreSecrets(content.secrets, replace);
     saved(userId, row.rev, snapshot(), { restoredAt: new Date().toISOString() });
     onRestore();
+    // Cópia antiga, sem cifra: regrava protegida.
+    if (!isSealed(row.data)) await upload(userId, row.rev, snapshot());
   }
 
   async function run(choice) {
     const user = auth.status().user;
     if (!user) return { signedIn: false };
     try {
+      const held = keyFor(user.id);
+      if (!held) {
+        lock(user.id, (await remoteHead(user.id))?.format === 'kito-enc' ? 'unlock' : 'create');
+        return status();
+      }
       const state = readState();
       const data = snapshot();
       if (choice === 'cloud') await download(user.id, true);
       else if (choice === 'local') {
         const remote = await remoteHead(user.id);
-        if (!await upload(user.id, remote?.rev, data)) conflicted(user.id, await remoteHead(user.id));
+        if (otherKey(remote, held)) lock(user.id, 'unlock');
+        else if (!await upload(user.id, remote?.rev, data)) conflicted(user.id, await remoteHead(user.id));
       } else if (state.conflict?.userId === user.id) {
         // Espera a escolha do usuário.
       } else if (state.userId === user.id && state.rev) {
@@ -251,13 +275,15 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
         else if (!await upload(user.id, state.rev, data)) conflicted(user.id, await remoteHead(user.id));
       } else {
         const remote = await remoteHead(user.id);
-        if (remote && isEmpty()) { await download(user.id); return { ...status(), restored: true }; }
+        if (otherKey(remote, held)) lock(user.id, 'unlock');
+        else if (remote && isEmpty()) { await download(user.id); return { ...status(), restored: true }; }
         // Cópia já existente, ou dados deste PC vindos de outra conta: o usuário decide.
         if (remote || (state.userId && state.userId !== user.id)) conflicted(user.id, remote);
         else if (!isEmpty() && !await upload(user.id, 0, data)) conflicted(user.id, await remoteHead(user.id));
       }
     } catch (error) {
-      writeState({ ...readState(), error: error.message });
+      if (error.message === WRONG_PASSPHRASE) lock(user.id, 'unlock');
+      else writeState({ ...readState(), error: error.message });
     }
     return { ...status(), restored: choice === 'cloud' && !readState().error };
   }
@@ -273,6 +299,7 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
       counts: own ? state.counts || null : null,
       skippedFiles: own ? state.skippedFiles || 0 : 0,
       error: state.error || '',
+      locked: !keyFor(user.id) && state.lock?.userId === user.id ? state.lock.mode : '',
       conflict: state.conflict?.userId === user.id ? { device: state.conflict.device, at: state.conflict.at } : null
     };
   }
@@ -284,5 +311,33 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     return running;
   }
 
-  return { sync, status };
+  // Cria a senha da cópia, ou confere a que já protege a cópia da conta.
+  async function setPassphrase(passphrase) {
+    const user = auth.status().user;
+    if (!user) throw Error('Entre na conta primeiro.');
+    checkPassphrase(passphrase);
+    while (running) await running.catch(() => {});
+    const row = (await rest(`?${mine(user.id)}&select=data`))[0];
+    const held = isSealed(row?.data)
+      ? await deriveKey(passphrase, row.data.salt, row.data.iter)
+      : await deriveKey(passphrase, undefined, iterations);
+    if (isSealed(row?.data)) await open(row.data, held); // senha errada para aqui
+    vault.write({ userId: user.id, ...held });
+    // Sem hash, a próxima gravação regrava a cópia mesmo sem mudança nos dados.
+    writeState({ ...readState(), hash: '', error: '', lock: null });
+    return sync();
+  }
+
+  // Esqueceu a senha: apaga a cópia da conta. Os dados deste computador ficam.
+  async function reset() {
+    const user = auth.status().user;
+    if (!user) throw Error('Entre na conta primeiro.');
+    while (running) await running.catch(() => {});
+    await rest(`?${mine(user.id)}`, { method: 'DELETE' });
+    writeState({});
+    lock(user.id, 'create');
+    return status();
+  }
+
+  return { sync, status, setPassphrase, reset, forget: () => vault.write(null) };
 }

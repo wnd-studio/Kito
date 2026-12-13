@@ -564,6 +564,10 @@ form.group .field input { flex: 1; min-width: 0; border: 0; background: transpar
 .gate-mark img { width: 62px; height: auto; display: block; }
 .gate-buttons { display: grid; justify-items: stretch; gap: 10px; width: 100%; margin-top: 10px; }
 .gate-error { color: var(--red-text) !important; }
+.pass-gate { overflow-y: auto; }
+.gate-field { display: grid; gap: 6px; width: 100%; text-align: left; font-size: 13px; color: var(--label-2, var(--label-3)); }
+.gate-field input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 0 12px; border: 1px solid var(--separator, rgba(127, 127, 127, .3)); border-radius: 12px; background: transparent; color: var(--label); font: inherit; font-size: 16px; }
+.gate-card .primary-button { width: 100%; margin: 0; }
 .gate-skip { min-height: 36px; border: 0; background: none; color: var(--label-3); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ───────────── Movimento (ver public/motion.js) ───────────── */

@@ -10,12 +10,20 @@ process.env.VAGAS_DB_PATH = join(folder, 'vagas.sqlite');
 process.env.KITO_RESUME_DIR = join(folder, 'curriculos');
 const { createCloudBackup, exportData, importData, isEmpty } = await import('../cloud-backup.mjs');
 const { createCloudAuth } = await import('../cloud.mjs');
+const { deriveKey, isSealed, open } = await import('../public/vault.js');
+
+const PASS = 'senha-de-teste';
+const memoryVault = value => { const box = { value, read: () => box.value, write: next => { box.value = next; } }; return box; };
+// Aparelho que já tem a senha da cópia (poucas iterações só para o teste ser rápido).
+const unlocked = { userId: 'user-1', ...(await deriveKey(PASS, undefined, 1000)) };
+const ready = options => createCloudBackup({ vault: memoryVault(unlocked), ...options });
+const content = server => open(server.row.data, unlocked);
 
 const db = new DatabaseSync(process.env.VAGAS_DB_PATH);
 db.exec('PRAGMA busy_timeout=5000');
 const count = table => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
 const forgetState = () => db.exec("DELETE FROM hub_preferences WHERE key='cloud_backup_state'");
-const wipe = () => db.exec('DELETE FROM bank_items; DELETE FROM bank_accounts; DELETE FROM bank_transactions; DELETE FROM hub_tasks; DELETE FROM opportunities;');
+const wipe = () => db.exec('DELETE FROM sync_account; DELETE FROM sync_tokens; DELETE FROM bank_items; DELETE FROM bank_accounts; DELETE FROM bank_transactions; DELETE FROM hub_tasks; DELETE FROM opportunities;');
 const seed = () => db.exec(`
   INSERT INTO bank_items(id,institution,status) VALUES('item-1','Banco Teste','UPDATED');
   INSERT INTO bank_accounts(id,item_id,name,type,balance_cents,updated_at) VALUES('acc-1','item-1','Conta','BANK',1000,'2026-01-01');
@@ -33,7 +41,8 @@ function fakeServer() {
     server.calls.push(method);
     const reply = (status, data) => ({ ok: status < 300, status, json: async () => data });
     if (server.missing) return reply(404, { code: 'PGRST205' });
-    if (method === 'GET') return reply(200, server.row ? [structuredClone(server.row)] : []);
+    if (method === 'GET') return reply(200, server.row ? [{ ...structuredClone(server.row), format: server.row.data?.format, salt: server.row.data?.salt }] : []);
+    if (method === 'DELETE') { server.row = null; return reply(200, []); }
     const sent = JSON.parse(body);
     if (method === 'POST') {
       if (server.row) return reply(409, {});
@@ -51,7 +60,7 @@ const auth = { status: () => ({ user }), accessToken: async () => 'token' };
 
 test('envia, não repete sem mudança, e restaura num banco vazio sem provocar envio', async () => {
   const server = fakeServer();
-  const backup = createCloudBackup({ auth, fetchImpl: server.fetch });
+  const backup = ready({ auth, fetchImpl: server.fetch });
   assert.equal(isEmpty(), true);
   await backup.sync();
   assert.equal(server.row, null, 'instalação nova não cria cópia vazia');
@@ -77,7 +86,7 @@ test('envia, não repete sem mudança, e restaura num banco vazio sem provocar e
 
 test('outro computador gravou: não sobrescreve e espera a escolha', async () => {
   const server = fakeServer();
-  const backup = createCloudBackup({ auth, fetchImpl: server.fetch });
+  const backup = ready({ auth, fetchImpl: server.fetch });
   forgetState();
   await backup.sync();
   server.row.rev = 7;
@@ -97,7 +106,7 @@ test('conta sem a tabela mostra o motivo; importação inválida não apaga nada
   const server = fakeServer();
   server.missing = true;
   forgetState();
-  const status = await createCloudBackup({ auth, fetchImpl: server.fetch }).sync();
+  const status = await ready({ auth, fetchImpl: server.fetch }).sync();
   assert.match(status.error, /ainda não está preparada/);
   const before = count('bank_transactions');
   assert.throws(() => importData({ format: 'outro' }));
@@ -149,7 +158,7 @@ test('computador novo recebe tudo: chaves, Gmail, currículo, ajustes e conta da
   writeFileSync(resume, 'conteudo do curriculo');
   db.exec("INSERT INTO sync_account(id,email,salt,hash,created_at) VALUES(1,'a@exemplo.test','sal','hash','2026-01-01')");
   const origin = full();
-  const first = createCloudBackup({ auth, fetchImpl: server.fetch, secrets: origin });
+  const first = ready({ auth, fetchImpl: server.fetch, secrets: origin });
   forgetState();
   const sent = await first.sync();
   assert.equal(sent.counts.resumes, 1);
@@ -161,7 +170,7 @@ test('computador novo recebe tudo: chaves, Gmail, currículo, ajustes e conta da
   rmSync(resume);
   forgetState();
   const target = blank();
-  const restored = await createCloudBackup({ auth, fetchImpl: server.fetch, secrets: target }).sync();
+  const restored = await ready({ auth, fetchImpl: server.fetch, secrets: target }).sync();
   assert.equal(restored.restored, true);
   for (const name of Object.keys(origin)) assert.deepEqual(target[name].value, origin[name].value, name);
   assert.equal(readFileSync(resume, 'utf8'), 'conteudo do curriculo');
@@ -176,15 +185,17 @@ test('computador novo recebe tudo: chaves, Gmail, currículo, ajustes e conta da
 test('não troca sozinho o que já existe, ignora arquivo perigoso e tira da cópia o que foi apagado', async () => {
   const server = fakeServer();
   const secrets = full();
-  const backup = createCloudBackup({ auth, fetchImpl: server.fetch, secrets });
+  const backup = ready({ auth, fetchImpl: server.fetch, secrets });
   forgetState();
   await backup.sync();
+  // Cópia antiga (sem cifra) com nomes perigosos: ainda é lida, mas ignora os arquivos.
+  server.row.data = await content(server);
   server.row.data.files.push({ name: '../fora.pdf', data: 'eA==' }, { name: 'virus.exe', data: 'eA==' });
   wipe();
   forgetState();
   const other = full();
   other.pluggy.value = { clientId: 'outro', clientSecret: 'outro' };
-  await createCloudBackup({ auth, fetchImpl: server.fetch, secrets: other }).sync();
+  await ready({ auth, fetchImpl: server.fetch, secrets: other }).sync();
   assert.equal(other.pluggy.writes, 0);
   assert.equal(existsSync(join(folder, 'fora.pdf')), false);
   assert.equal(existsSync(join(process.env.KITO_RESUME_DIR, 'virus.exe')), false);
@@ -193,6 +204,74 @@ test('não troca sozinho o que já existe, ignora arquivo perigoso e tira da có
   secrets.pluggy.value = null;
   forgetState();
   await backup.sync('local');
-  assert.equal(server.row.data.secrets.gmail, undefined);
-  assert.equal(server.row.data.secrets.pluggy, undefined);
+  assert.equal((await content(server)).secrets.gmail, undefined);
+  assert.equal((await content(server)).secrets.pluggy, undefined);
+});
+
+test('sem senha da cópia nada sobe; com senha, o servidor só vê dados cifrados', async () => {
+  const server = fakeServer();
+  const vault = memoryVault(null);
+  const backup = createCloudBackup({ auth, fetchImpl: server.fetch, secrets: full(), vault, iterations: 1000 });
+  wipe(); forgetState(); seed();
+  assert.equal((await backup.sync()).locked, 'create');
+  assert.equal((await backup.sync('local')).locked, 'create');
+  assert.equal(server.row, null, 'nada foi enviado');
+  await assert.rejects(backup.setPassphrase('curta'), /8 caracteres/);
+  const done = await backup.setPassphrase(PASS);
+  assert.equal(done.locked, '');
+  assert.ok(isSealed(server.row.data));
+  assert.ok(!/segredo|Mercado|Banco Teste/.test(JSON.stringify(server.row)), 'nada legível no servidor');
+
+  // Computador novo: pede a senha, recusa a errada e só então traz os dados.
+  wipe(); forgetState();
+  const other = createCloudBackup({ auth, fetchImpl: server.fetch, secrets: blank(), vault: memoryVault(null), iterations: 1000 });
+  assert.equal((await other.sync()).locked, 'unlock');
+  await assert.rejects(other.setPassphrase('senha-errada'), /incorreta/);
+  assert.equal(count('bank_transactions'), 0);
+  assert.equal((await other.setPassphrase(PASS)).restored, true);
+  assert.equal(count('bank_transactions'), 1);
+});
+
+test('cópia antiga sem cifra é regravada cifrada ao criar a senha', async () => {
+  const server = fakeServer();
+  wipe(); forgetState(); seed();
+  server.row = { rev: 3, device: 'PC', data: exportData(), updated_at: '2026-01-01' };
+  wipe();
+  const backup = createCloudBackup({ auth, fetchImpl: server.fetch, vault: memoryVault(null), iterations: 1000 });
+  assert.equal((await backup.sync()).locked, 'create', 'não baixa nem sobe sem senha');
+  assert.equal(count('bank_transactions'), 0);
+  assert.equal((await backup.setPassphrase(PASS)).restored, true);
+  assert.ok(isSealed(server.row.data));
+  assert.equal(server.row.rev, 4);
+  assert.equal(count('bank_transactions'), 1);
+});
+
+test('dados antigos deste PC: criar a senha regrava a própria cópia cifrada', async () => {
+  const server = fakeServer();
+  wipe(); forgetState(); seed();
+  const vault = memoryVault(null);
+  const backup = createCloudBackup({ auth, fetchImpl: server.fetch, vault, iterations: 1000 });
+  await backup.setPassphrase(PASS);
+  server.row.data = await open(server.row.data, vault.value); // como estava antes da cifra
+  vault.value = null;
+  await backup.setPassphrase(PASS);
+  assert.ok(isSealed(server.row.data));
+  assert.equal(server.row.rev, 2);
+});
+
+test('senha trocada em outro computador pede a nova; esquecer apaga só a cópia', async () => {
+  const server = fakeServer();
+  wipe(); forgetState(); seed();
+  const backup = ready({ auth, fetchImpl: server.fetch });
+  await backup.sync();
+  server.row.data.salt = 'b3V0cm8tc2FsdA==';
+  server.row.rev = 9;
+  db.exec("INSERT INTO hub_tasks(title,created_at) VALUES('Outra','2026-01-04')");
+  await backup.sync();
+  assert.ok((await backup.sync()).conflict, "espera a escolha");
+  assert.equal(server.row.rev, 9, 'não sobrescreve');
+  assert.equal((await backup.sync('local')).locked, 'unlock');
+  assert.equal((await backup.reset()).locked, 'create');
+  assert.equal(server.row, null);
+  assert.ok(count('bank_transactions') > 0);
 });

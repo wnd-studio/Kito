@@ -1895,6 +1895,8 @@ html:has(.login-gate[open]) { overflow: hidden; }
 .gate-mark img { width: 62px; height: auto; display: block; }
 .gate-buttons { display: grid; justify-items: stretch; gap: 10px; width: 100%; margin-top: 10px; }
 .gate-error { color: var(--red-text) !important; }
+.gate-card .form-field { width: 100%; margin: 0; text-align: left; }
+.gate-card .button.primary { width: 100%; justify-content: center; }
 .gate-skip { min-height: 36px; border: 0; background: none; color: var(--label-3); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ───────────── Movimento (ver motion.js) ───────────── */

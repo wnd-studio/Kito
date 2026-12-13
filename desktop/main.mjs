@@ -286,6 +286,23 @@ function writeCloudSession(value) {
   }
 }
 
+// Chave derivada da senha da cópia: guardada só neste computador.
+function cloudVaultFile() {
+  return join(app.getPath('userData'), 'cloud-vault.bin');
+}
+
+function readCloudVault() {
+  if (!existsSync(cloudVaultFile()) || !safeStorage.isEncryptionAvailable()) return null;
+  try { return JSON.parse(safeStorage.decryptString(readFileSync(cloudVaultFile()))); } catch { return null; }
+}
+
+function writeCloudVault(value) {
+  if (!value) return rmSync(cloudVaultFile(), { force: true });
+  if (!safeStorage.isEncryptionAvailable()) throw Error('A proteção de credenciais do Windows está indisponível.');
+  mkdirSync(dirname(cloudVaultFile()), { recursive: true });
+  writeFileSync(cloudVaultFile(), safeStorage.encryptString(JSON.stringify(value)), { mode: 0o600 });
+}
+
 function gmailCredentialsFile() {
   return join(app.getPath('userData'), 'gmail-credentials.bin');
 }
@@ -429,6 +446,7 @@ async function createDesktopWindow() {
   // Tudo que precisa voltar num computador novo além do banco e dos currículos.
   const cloudBackup = createCloudBackup({
     auth: cloudAuth,
+    vault: { read: readCloudVault, write: writeCloudVault },
     secrets: {
       pluggy: {
         read: () => pluggyCredentials,
@@ -458,6 +476,14 @@ async function createDesktopWindow() {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return cloudBackup.sync(['cloud', 'local'].includes(choice) ? choice : undefined);
   });
+  ipcMain.handle('wnd:cloud-backup-passphrase', (event, passphrase) => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    return cloudBackup.setPassphrase(passphrase);
+  });
+  ipcMain.handle('wnd:cloud-backup-reset', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    return cloudBackup.reset();
+  });
   ipcMain.handle('wnd:cloud-status', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return { ...cloudAuth.status(), skipped: existsSync(loginSkippedFile()) };
@@ -476,6 +502,7 @@ async function createDesktopWindow() {
   });
   ipcMain.handle('wnd:cloud-signout', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
+    cloudBackup.forget();
     return cloudAuth.signOut();
   });
   ipcMain.handle('wnd:cloud-cancel', event => {
