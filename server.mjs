@@ -132,6 +132,7 @@ const assets = new Map([
   ['/professional.css',['professional.css','text/css; charset=utf-8']],
   ['/kito.css',['kito.css','text/css; charset=utf-8']],
   ['/app.js',['app.js','text/javascript; charset=utf-8']],
+  ['/prefs.js',['prefs.js','text/javascript; charset=utf-8']],
   ['/onboarding.js',['onboarding.js','text/javascript; charset=utf-8']],
   ['/mascot.js',['mascot.js','text/javascript; charset=utf-8']],
   ['/kito-actor.js',['kito-actor.js','text/javascript; charset=utf-8']]

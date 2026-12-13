@@ -387,6 +387,19 @@ async function createDesktopWindow() {
   refreshPluggyProvider();
 
   const senderIsApp = event => mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  const preferencesFile = () => join(app.getPath('userData'), 'preferences.json');
+  const readPreferences = () => {
+    try { return JSON.parse(readFileSync(preferencesFile(), 'utf8')) || {}; } catch { return {}; }
+  };
+  ipcMain.on('wnd:prefs-all', event => { event.returnValue = senderIsApp(event) ? readPreferences() : {}; });
+  ipcMain.on('wnd:prefs-set', (event, key, value) => {
+    if (!senderIsApp(event) || !/^kito\.\w{1,40}$/.test(key) || typeof value !== 'string' || value.length > 100000) return;
+    try {
+      const temporary = `${preferencesFile()}.tmp`;
+      writeFileSync(temporary, JSON.stringify({ ...readPreferences(), [key]: value }));
+      renameSync(temporary, preferencesFile());
+    } catch (error) { console.error(`Preferências: ${error.message}`); }
+  });
   ipcMain.handle('wnd:updates-check', async event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return checkLatestRelease(app.getVersion());

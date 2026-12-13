@@ -114,6 +114,7 @@ async function checkHeader(page, width) {
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show());
     await page.locator('.finance-banks .finance-section-heading p').waitFor();
 
+    await page.evaluate(() => localStorage.setItem('kito.jobSort', 'company'));
     const closed = application.waitForEvent('close', { timeout: 10000 });
     await application.evaluate(({ app }) => app.quit());
     await closed;
@@ -125,6 +126,7 @@ async function checkHeader(page, width) {
     await reopened.locator('.dashboard-intro').waitFor({ timeout: 30000 });
     await new Promise(resolve => setTimeout(resolve, 2000));
     assert.equal(await reopened.locator('.login-gate').count(), 0, 'Quem escolheu continuar sem conta não vê a tela de entrada de novo');
+    assert.equal(await reopened.evaluate(() => localStorage.getItem('kito.jobSort')), 'company', 'Preferência perdida ao reabrir');
     await reopened.locator('a[data-view="finance"]').first().click();
     await reopened.locator('.finance-banks .finance-section-heading p').getByText('Pluggy configurado', { exact: false }).waitFor();
     await reopened.locator('[data-action="add-bank-credentials"]').click();

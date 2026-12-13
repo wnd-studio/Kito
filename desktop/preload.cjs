@@ -1,5 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+contextBridge.exposeInMainWorld('wndPrefs', {
+  all: () => ipcRenderer.sendSync('wnd:prefs-all'),
+  set: (key, value) => ipcRenderer.send('wnd:prefs-set', key, value)
+});
+
 contextBridge.exposeInMainWorld('wndWindow', {
   minimize: () => ipcRenderer.send('wnd:window-control', 'minimize'),
   maximize: () => ipcRenderer.send('wnd:window-control', 'maximize'),
