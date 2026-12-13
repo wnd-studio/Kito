@@ -275,3 +275,17 @@ test('senha trocada em outro computador pede a nova; esquecer apaga só a cópia
   assert.equal(server.row, null);
   assert.ok(count('bank_transactions') > 0);
 });
+
+test('uma sincronização no meio da criação da senha não perde a chave', async () => {
+  const server = fakeServer();
+  wipe(); forgetState(); seed();
+  const vault = memoryVault(null);
+  const slow = async (...args) => { await new Promise(done => setTimeout(done, 20)); return server.fetch(...args); };
+  const backup = createCloudBackup({ auth, fetchImpl: slow, vault, iterations: 1000 });
+  const creating = backup.setPassphrase(PASS);
+  await new Promise(done => setTimeout(done, 5));
+  await Promise.all([creating, backup.sync()]);
+  assert.equal(vault.value?.userId, 'user-1');
+  assert.equal(backup.status().locked, '');
+  assert.ok(isSealed(server.row.data));
+});

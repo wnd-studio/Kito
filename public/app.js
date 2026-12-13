@@ -1894,8 +1894,8 @@ async function openLoginGate(after){
     try{
       const result=await window.wndCloud.signIn(provider);state.cloudBusy=null;await afterSignIn(result);
       // A senha da cópia vem antes da entrevista: num computador novo, os dados voltam primeiro.
-      const mode=result.backup?.locked,next=loginGate.after;
-      if(mode)loginGate.after=()=>openPassphraseGate(mode,next);
+      const mode=result.backup?.locked,next=loginGate?.after;
+      if(mode&&loginGate)loginGate.after=()=>openPassphraseGate(mode,next);
       closeLoginGate();render();
     }
     catch(error){
@@ -2069,7 +2069,7 @@ function confirmKito(message) {
       <div class="kito-confirm-actions"><button type="button" class="button outline" data-confirm="cancel">Cancelar</button><button type="button" class="button primary" data-confirm="accept">Confirmar</button></div>
     </section>`;
     backdrop.querySelector('#kito-confirm-message').textContent=message;
-    document.body.append(backdrop);
+    ([...document.querySelectorAll('dialog:modal')].pop()||document.body).append(backdrop);
     window.kitoMotion?.grow(backdrop.querySelector('.kito-confirm'));
     const buttons=[...backdrop.querySelectorAll('button')];
     const finish=confirmed=>{

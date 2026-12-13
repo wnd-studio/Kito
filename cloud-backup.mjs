@@ -316,7 +316,7 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     const user = auth.status().user;
     if (!user) throw Error('Entre na conta primeiro.');
     checkPassphrase(passphrase);
-    while (running) await running.catch(() => {});
+    return exclusive(async () => {
     const row = (await rest(`?${mine(user.id)}&select=data`))[0];
     const held = isSealed(row?.data)
       ? await deriveKey(passphrase, row.data.salt, row.data.iter)
@@ -325,18 +325,27 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     vault.write({ userId: user.id, ...held });
     // Sem hash, a próxima gravação regrava a cópia mesmo sem mudança nos dados.
     writeState({ ...readState(), hash: '', error: '', lock: null });
-    return sync();
+    return run();
+    });
+  }
+
+  async function exclusive(task) {
+    while (running) await running.catch(() => {});
+    running = task().finally(() => { running = null; });
+    return running;
   }
 
   // Esqueceu a senha: apaga a cópia da conta. Os dados deste computador ficam.
   async function reset() {
     const user = auth.status().user;
     if (!user) throw Error('Entre na conta primeiro.');
-    while (running) await running.catch(() => {});
-    await rest(`?${mine(user.id)}`, { method: 'DELETE' });
-    writeState({});
-    lock(user.id, 'create');
-    return status();
+    return exclusive(async () => {
+      await rest(`?${mine(user.id)}`, { method: 'DELETE' });
+      if (await remoteHead(user.id)) throw Error('A conta não deixou apagar a cópia. Tente de novo.');
+      writeState({});
+      lock(user.id, 'create');
+      return status();
+    });
   }
 
   return { sync, status, setPassphrase, reset, forget: () => vault.write(null) };

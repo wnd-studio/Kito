@@ -124,7 +124,7 @@ export function createCloudBackup({ auth, storage, getData, applyData, fetchImpl
     const user = auth.user();
     if (!user) throw Error('Entre na conta primeiro.');
     checkPassphrase(passphrase);
-    while (running) await running.catch(() => {});
+    return exclusive(async () => {
     await load();
     const row = (await rest(`?${mine(user.id)}&select=data`))[0];
     const held = isSealed(row?.data)
@@ -133,17 +133,26 @@ export function createCloudBackup({ auth, storage, getData, applyData, fetchImpl
     if (isSealed(row?.data)) await open(row.data, held);
     await keepVault({ userId: user.id, ...held });
     await keep({ ...state, json: '', error: '', lock: null });
-    return sync();
+    return run();
+    });
+  }
+
+  async function exclusive(task) {
+    while (running) await running.catch(() => {});
+    running = task().finally(() => { running = null; });
+    return running;
   }
 
   async function reset() {
     const user = auth.user();
     if (!user) throw Error('Entre na conta primeiro.');
-    while (running) await running.catch(() => {});
-    await rest(`?${mine(user.id)}`, { method: 'DELETE' });
-    await keep({});
-    await lock(user.id, 'create');
-    return status();
+    return exclusive(async () => {
+      await rest(`?${mine(user.id)}`, { method: 'DELETE' });
+      if (await head(user.id)) throw Error('A conta não deixou apagar a cópia. Tente de novo.');
+      await keep({});
+      await lock(user.id, 'create');
+      return status();
+    });
   }
 
   return { load, sync, status, setPassphrase, reset, forget: () => keepVault(null) };
