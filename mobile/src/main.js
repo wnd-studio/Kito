@@ -7,6 +7,7 @@ import { Share } from '@capacitor/share';
 import { Browser } from '@capacitor/browser';
 import { setupRubberBand } from './rubber.js';
 import { createCloudAuth } from './cloud.js';
+import { createCloudBackup } from './backup.js';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { initialData, normalizeData, today, month, money, parseCents, safeUrl, billForMonth, newEntry,
@@ -109,6 +110,7 @@ function notify(message) {
 }
 function persist(local = true) {
   if (local && isLoggedIn()) { rev += 1; patchSync({dirty: true}); saveSync(native).catch(() => {}); scheduleSync(); }
+  if (local) scheduleBackup();
   const snapshot = JSON.stringify(data);
   saving = saving.catch(() => {}).then(async () => {
     if (native) await Preferences.set({key: storageKey, value: snapshot});
@@ -445,6 +447,34 @@ const cloud = createCloudAuth({
   },
   openUrl: url => Browser.open({url})
 });
+const backup = createCloudBackup({
+  auth: cloud,
+  storage: {
+    get: async key => (await Preferences.get({key})).value,
+    set: async (key, value) => { await Preferences.set({key, value}); }
+  },
+  getData: () => data,
+  applyData: async value => { data = normalizeData(value); await persist(); render(); }
+});
+let backupTimer = null;
+function scheduleBackup(delay = 4000) {
+  clearTimeout(backupTimer);
+  if (!cloud.user()) return;
+  backupTimer = setTimeout(() => runBackup().catch(() => {}), delay);
+}
+async function runBackup(choice) {
+  const before = JSON.stringify(backup.status());
+  const status = await backup.sync(choice);
+  if (page === 'settings' && !editor.open && JSON.stringify(status) !== before) render();
+  return status;
+}
+function backupRows() {
+  const status = backup.status();
+  if (status.conflict) return `<div class="list-row"><span class="row-body"><strong>Escolha qual cópia vale</strong><small>A conta já tem dados diferentes dos deste aparelho. Nada foi alterado.</small></span></div>
+    <button class="list-row nav-row" type="button" data-action="backup-cloud"><span class="row-body"><strong>Usar a cópia da conta</strong></span></button>
+    <button class="list-row nav-row" type="button" data-action="backup-local"><span class="row-body"><strong>Manter os dados deste aparelho</strong></span></button>`;
+  return `<button class="list-row nav-row" type="button" data-action="backup-now"><span class="row-body"><strong>Salvar agora</strong><small>${esc(status.error || (status.at ? `Última cópia: ${when(status.at)}` : 'Ainda sem cópia.'))}</small></span></button>`;
+}
 const BRAND_ICONS={
   google:'<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>',
   github:'<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>'
@@ -487,14 +517,16 @@ function cloudRows() {
   if (!native) return group('Sua conta', '<div class="list-row"><span class="row-body"><strong>Login no app instalado</strong><small>Entrar com Google ou GitHub funciona no app para Android e iPhone.</small></span></div>');
   const user = cloud.user();
   if (user) return group('Sua conta', `<div class="list-row">${tile('check', 'green')}<span class="row-body"><strong>${esc(user.name || user.email)}</strong><small>${esc(user.email)} · ${esc(PROVIDER_NAMES[user.provider] || user.provider)}</small></span></div>
-    <button class="list-row nav-row" type="button" data-action="cloud-signout"><span class="row-body"><strong>Sair</strong><small>Os dados continuam neste aparelho</small></span></button>`, '', 'A cópia dos seus dados na conta ainda não está disponível.');
-  return group('Sua conta', `<div class="provider-list">${providerButtons()}</div>`, '', 'A cópia dos dados na conta chega numa próxima atualização.');
+    <button class="list-row nav-row" type="button" data-action="cloud-signout"><span class="row-body"><strong>Sair</strong><small>Os dados continuam neste aparelho</small></span></button>${backupRows()}`, '', 'O Kito guarda uma cópia dos dados deste aparelho na sua conta.');
+  return group('Sua conta', `<div class="provider-list">${providerButtons()}</div>`, '', 'Entre para guardar os dados deste aparelho na sua conta.');
 }
 async function finishCloudLogin(url) {
   try {
     if (!await cloud.handleUrl(url)) return;
     closeLoginGate();
     notify('Você entrou na sua conta.');
+    await runBackup();
+    render();
   } catch (error) {
     cloudError(error.message || 'Não foi possível entrar.');
   }
@@ -759,6 +791,13 @@ document.addEventListener('click', async event => {
     return;
   }
   if (target.dataset.action === 'sync-now') { await runSync({manual: true}); return; }
+  if (target.dataset.action === 'backup-now' || target.dataset.action === 'backup-cloud' || target.dataset.action === 'backup-local') {
+    const choice = {'backup-cloud': 'cloud', 'backup-local': 'local'}[target.dataset.action];
+    if (choice === 'cloud' && !await confirmAction('Os dados deste aparelho serão trocados pelos da conta.', 'Trocar')) return;
+    if (choice === 'local' && !await confirmAction('A cópia da conta será substituída pelos dados deste aparelho.', 'Substituir')) return;
+    const status = await runBackup(choice);
+    render(); notify(status.error || (status.conflict ? 'Escolha qual cópia vale.' : 'Cópia na conta atualizada.')); return;
+  }
   if (target.dataset.action === 'cloud-signin') {
     try { await cloud.signIn(target.dataset.value); }
     catch (error) { notify(error.message || 'Não foi possível abrir o login.'); }
@@ -843,6 +882,7 @@ async function start() {
   if (native) await cloud.load().catch(() => null);
   render();
   openLoginGate().catch(() => {});
+  backup.load().then(() => scheduleBackup(2000)).catch(() => {});
   if (native) {
     App.addListener('appUrlOpen', ({url}) => finishCloudLogin(url));
     App.getLaunchUrl().then(launch => { if (launch?.url) finishCloudLogin(launch.url); }).catch(() => {});
@@ -850,7 +890,7 @@ async function start() {
   const boot = document.getElementById('boot');
   if (boot) { boot.classList.add('is-done'); setTimeout(() => boot.remove(), 400); }
   runSync();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) runSync(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { runSync(); scheduleBackup(500); } });
   setInterval(() => { if (!document.hidden) runSync(); }, 90000);
   if (native && Capacitor.getPlatform() === 'android') {
     App.addListener('backButton', () => {

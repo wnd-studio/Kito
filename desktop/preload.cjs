@@ -20,7 +20,9 @@ contextBridge.exposeInMainWorld('wndCloud', {
   status: () => ipcRenderer.invoke('wnd:cloud-status'),
   signIn: provider => ipcRenderer.invoke('wnd:cloud-signin', provider),
   signOut: () => ipcRenderer.invoke('wnd:cloud-signout'),
-  cancel: () => ipcRenderer.invoke('wnd:cloud-cancel')
+  cancel: () => ipcRenderer.invoke('wnd:cloud-cancel'),
+  backupStatus: () => ipcRenderer.invoke('wnd:cloud-backup-status'),
+  backupSync: choice => ipcRenderer.invoke('wnd:cloud-backup-sync', choice)
 });
 
 contextBridge.exposeInMainWorld('wndAssistant', {

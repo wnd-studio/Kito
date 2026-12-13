@@ -28,6 +28,7 @@ const page = message => `<!doctype html><meta charset="utf-8"><title>Kito</title
 
 export function createCloudAuth({ readSession, writeSession, openBrowser, fetchImpl = fetch, port = CALLBACK_PORT, timeoutMs = WAIT_MS }) {
   let pending = null;
+  let refreshing = null;
 
   async function authRequest(path, body, accessToken) {
     const response = await fetchImpl(`${CLOUD_URL}/auth/v1/${path}`, {
@@ -41,12 +42,28 @@ export function createCloudAuth({ readSession, writeSession, openBrowser, fetchI
     return data;
   }
 
-  const save = data => {
-    if (!data.access_token || !data.refresh_token || !data.user) throw Error('Resposta de login incompleta.');
-    const session = { access_token: data.access_token, refresh_token: data.refresh_token, user: publicUser(data.user) };
+  const save = (data, known) => {
+    if (!data.access_token || !data.refresh_token || !(data.user || known)) throw Error('Resposta de login incompleta.');
+    const session = { access_token: data.access_token, refresh_token: data.refresh_token, user: data.user ? publicUser(data.user) : known };
     writeSession(session);
     return session;
   };
+
+  // O Supabase troca o refresh token a cada uso: só uma renovação por vez, gravada antes de usar.
+  async function accessToken() {
+    const session = readSession();
+    if (!session?.access_token) throw Error('Entre na sua conta para continuar.');
+    let expires = 0;
+    try { expires = JSON.parse(Buffer.from(session.access_token.split('.')[1], 'base64url')).exp * 1000; } catch { /* renova */ }
+    if (expires - Date.now() > 60000) return session.access_token;
+    refreshing ||= authRequest('token?grant_type=refresh_token', { refresh_token: session.refresh_token })
+      .then(data => {
+        if (readSession()?.refresh_token !== session.refresh_token) throw Error('A sessão mudou. Tente de novo.');
+        return save(data, session.user).access_token;
+      })
+      .finally(() => { refreshing = null; });
+    return refreshing;
+  }
 
   const status = () => ({ user: readSession()?.user || null });
 
@@ -109,5 +126,5 @@ export function createCloudAuth({ readSession, writeSession, openBrowser, fetchI
     return { user: null };
   }
 
-  return { status, signIn, signOut, cancel };
+  return { status, signIn, signOut, cancel, accessToken };
 }

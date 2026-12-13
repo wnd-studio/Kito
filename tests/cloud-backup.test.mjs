@@ -1,0 +1,126 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const folder = mkdtempSync(join(tmpdir(), 'kito-backup-'));
+process.env.VAGAS_DB_PATH = join(folder, 'vagas.sqlite');
+const { createCloudBackup, exportData, importData, isEmpty } = await import('../cloud-backup.mjs');
+const { createCloudAuth } = await import('../cloud.mjs');
+
+const db = new DatabaseSync(process.env.VAGAS_DB_PATH);
+db.exec('PRAGMA busy_timeout=5000');
+const count = table => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+const forgetState = () => db.exec("DELETE FROM hub_preferences WHERE key='cloud_backup_state'");
+const wipe = () => db.exec('DELETE FROM bank_items; DELETE FROM bank_accounts; DELETE FROM bank_transactions; DELETE FROM hub_tasks; DELETE FROM opportunities;');
+const seed = () => db.exec(`
+  INSERT INTO bank_items(id,institution,status) VALUES('item-1','Banco Teste','UPDATED');
+  INSERT INTO bank_accounts(id,item_id,name,type,balance_cents,updated_at) VALUES('acc-1','item-1','Conta','BANK',1000,'2026-01-01');
+  INSERT INTO bank_transactions(id,account_id,description,amount_cents,occurred_on,type,updated_at) VALUES('tx-1','acc-1','Mercado',-500,'2026-01-02','DEBIT','2026-01-02');
+  INSERT INTO hub_tasks(title,created_at) VALUES('Tarefa','2026-01-01');
+  INSERT INTO opportunities(id,company,title,source,source_url,application_url,channel,status,resume_path,created_at,updated_at,decided_at)
+    VALUES('op-1','Acme','Designer','teste','https://exemplo.test/1','https://exemplo.test/1','email','approved','C:/curriculo.pdf','2026-01-01','2026-01-01','2026-01-01');
+`);
+
+// Servidor falso: uma linha por usuário, com a mesma regra de revisão do PostgREST.
+function fakeServer() {
+  const server = { row: null, missing: false, calls: [] };
+  server.fetch = async (url, { method = 'GET', body } = {}) => {
+    const query = new URL(url).searchParams;
+    server.calls.push(method);
+    const reply = (status, data) => ({ ok: status < 300, status, json: async () => data });
+    if (server.missing) return reply(404, { code: 'PGRST205' });
+    if (method === 'GET') return reply(200, server.row ? [structuredClone(server.row)] : []);
+    const sent = JSON.parse(body);
+    if (method === 'POST') {
+      if (server.row) return reply(409, {});
+      server.row = sent;
+      return reply(201, [{ rev: sent.rev }]);
+    }
+    if (!server.row || query.get('rev') !== `eq.${server.row.rev}`) return reply(200, []);
+    Object.assign(server.row, sent);
+    return reply(200, [{ rev: sent.rev }]);
+  };
+  return server;
+}
+const user = { id: 'user-1', email: 'a@exemplo.test' };
+const auth = { status: () => ({ user }), accessToken: async () => 'token' };
+
+test('envia, não repete sem mudança, e restaura num banco vazio sem provocar envio', async () => {
+  const server = fakeServer();
+  const backup = createCloudBackup({ auth, fetchImpl: server.fetch });
+  assert.equal(isEmpty(), true);
+  await backup.sync();
+  assert.equal(server.row, null, 'instalação nova não cria cópia vazia');
+  seed();
+  const sent = await backup.sync();
+  assert.equal(server.row.rev, 1);
+  assert.deepEqual(sent.counts, { accounts: 1, transactions: 1, jobs: 1, tasks: 1 });
+  assert.equal(server.row.data.tables.sync_account, undefined);
+  assert.equal(server.row.data.tables.sync_tokens, undefined);
+  const calls = server.calls.length;
+  await backup.sync();
+  assert.equal(server.calls.length, calls, 'sem mudança não chama o servidor');
+
+  wipe();
+  forgetState();
+  const restored = await backup.sync();
+  assert.equal(restored.restored, true);
+  assert.equal(count('bank_transactions'), 1);
+  const job = db.prepare("SELECT status, resume_path, notified_at FROM opportunities WHERE id='op-1'").get();
+  assert.equal(job.status, 'pending_review', 'aprovada volta para revisão');
+  assert.equal(job.resume_path, '');
+  assert.ok(job.notified_at, 'não reenvia aviso de vaga');
+  assert.ok(readdirSync(join(folder, 'backups')).length, 'guarda cópia local antes de restaurar');
+});
+
+test('outro computador gravou: não sobrescreve e espera a escolha', async () => {
+  const server = fakeServer();
+  const backup = createCloudBackup({ auth, fetchImpl: server.fetch });
+  forgetState();
+  await backup.sync();
+  server.row.rev = 7;
+  server.row.device = 'Outro PC';
+  db.exec("INSERT INTO hub_tasks(title,created_at) VALUES('Nova','2026-01-03')");
+  const status = await backup.sync();
+  assert.equal(status.conflict.device, 'Outro PC');
+  assert.equal(server.row.rev, 7);
+  await backup.sync();
+  assert.equal(server.row.rev, 7, 'continua esperando');
+  const kept = await backup.sync('local');
+  assert.equal(kept.conflict, null);
+  assert.equal(server.row.rev, 8);
+});
+
+test('conta sem a tabela mostra o motivo; importação inválida não apaga nada', async () => {
+  const server = fakeServer();
+  server.missing = true;
+  forgetState();
+  const status = await createCloudBackup({ auth, fetchImpl: server.fetch }).sync();
+  assert.match(status.error, /ainda não está preparada/);
+  const before = count('bank_transactions');
+  assert.throws(() => importData({ format: 'outro' }));
+  const broken = exportData();
+  broken.tables.bank_transactions.push({ ...broken.tables.bank_transactions[0] });
+  assert.throws(() => importData(broken));
+  assert.equal(count('bank_transactions'), before);
+});
+
+test('só uma renovação de token por vez, gravada antes de usar', async () => {
+  const jwt = exp => `a.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.c`;
+  let session = { access_token: jwt(0), refresh_token: 'r1', user };
+  let requests = 0;
+  const fresh = jwt(Math.floor(Date.now() / 1000) + 3600);
+  const cloud = createCloudAuth({
+    readSession: () => session, writeSession: value => { session = value; }, openBrowser: () => {},
+    fetchImpl: async () => { requests++; return { ok: true, json: async () => ({ access_token: fresh, refresh_token: 'r2', user }) }; }
+  });
+  const tokens = await Promise.all([cloud.accessToken(), cloud.accessToken()]);
+  assert.deepEqual(tokens, [fresh, fresh]);
+  assert.equal(requests, 1);
+  assert.equal(session.refresh_token, 'r2');
+  assert.equal(await cloud.accessToken(), fresh);
+  assert.equal(requests, 1);
+});

@@ -32,7 +32,8 @@ if(window.wndWindow?.checkUpdates){
   setInterval(()=>checkKitoUpdates(),60*60*1000);
 }
 
-if (window.wndCloud) window.wndCloud.status().then(cloud => { state.cloud = cloud; if (state.view === 'settings') render(); }).catch(() => {});
+if (window.wndCloud) window.wndCloud.status().then(cloud => { state.cloud = cloud; if (state.view === 'settings') render(); refreshBackup(); }).catch(() => {});
+if (window.wndCloud) setInterval(() => { if (state.view === 'settings' && state.cloud?.user) refreshBackup(); }, 15000);
 if (window.wndWindow?.startupStatus) {
   window.wndWindow.startupStatus().then(status => {
     state.startup = status;
@@ -1848,7 +1849,7 @@ async function openLoginGate(after){
     if(button.dataset.gate==='cancel'){state.cloudBusy=null;await window.wndCloud.cancel();return drawLoginGate();}
     const provider=button.dataset.provider;if(!provider)return;
     state.cloudBusy=provider;loginGate.dataset.error='';drawLoginGate();
-    try{state.cloud=await window.wndCloud.signIn(provider);state.cloudBusy=null;closeLoginGate();render();toast('Você entrou na sua conta.');}
+    try{const result=await window.wndCloud.signIn(provider);state.cloudBusy=null;await afterSignIn(result);closeLoginGate();render();}
     catch(error){
       if(state.cloudBusy!==provider||!loginGate)return;
       state.cloudBusy=null;loginGate.dataset.error=cloudMessage(error);drawLoginGate();
@@ -1858,12 +1859,37 @@ async function openLoginGate(after){
   drawLoginGate();
   loginGate.showModal();
 }
+const backupDate=value=>new Date(value).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const countLabel=(n,one,many)=>`${n} ${n===1?one:many}`;
+function backupRow(){
+  const backup=state.cloudBackup;
+  if(!backup?.signedIn)return '<div class="settings-row"><span><strong>Cópia na conta</strong><small>Verificando…</small></span></div>';
+  if(backup.conflict)return `<div class="settings-row"><span><strong>Escolha qual cópia vale</strong><small>A conta já tem dados${backup.conflict.device?` salvos por ${escapeHTML(backup.conflict.device)}`:''}${backup.conflict.at?` em ${backupDate(backup.conflict.at)}`:''}, diferentes dos deste computador. Nada foi alterado.</small></span><span class="cloud-buttons"><button type="button" class="button primary" data-action="cloud-backup" data-value="cloud">Usar a cópia da conta</button><button type="button" class="button outline" data-action="cloud-backup" data-value="local">Manter os dados deste PC</button></span></div>`;
+  const total=backup.counts;
+  const summary=total?` · ${countLabel(total.accounts,'conta de banco','contas de banco')}, ${countLabel(total.transactions,'lançamento','lançamentos')}, ${countLabel(total.jobs,'vaga','vagas')}`:'';
+  const text=backup.error?escapeHTML(backup.error):backup.at?`Última cópia: ${backupDate(backup.at)}${summary}`:'Ainda sem cópia.';
+  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>Chaves do Pluggy, da IA e do Gmail ficam só neste computador.</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
+}
+async function refreshBackup(){
+  if(!window.wndCloud?.backupStatus)return;
+  const backup=await window.wndCloud.backupStatus().catch(()=>null);
+  if(JSON.stringify(backup)===JSON.stringify(state.cloudBackup))return;
+  state.cloudBackup=backup;if(state.view==='settings')render();
+}
+// Depois de entrar: num computador novo, os dados da conta já voltaram.
+async function afterSignIn(result){
+  state.cloud=result;state.cloudBackup=result.backup||null;
+  // Sempre relê: a cópia pode ter voltado no ciclo automático, antes desta resposta.
+  await load({forceRender:true});
+  if(result.backup?.restored){toast('Seus dados voltaram da conta.');}
+  else toast(result.backup?.conflict?'Você entrou. Escolha a cópia em Configurações.':'Você entrou na sua conta.');
+}
 function cloudPanel(){
   if(!window.wndCloud)return '<p class="panel-description">O login com Google ou GitHub funciona no aplicativo para Windows.</p>';
   const user=state.cloud?.user;
-  if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}. A cópia dos seus dados na conta ainda não está disponível.</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div></div>`;
+  if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div>${backupRow()}</div>`;
   if(state.cloudBusy)return `<div class="settings-list"><div class="settings-row"><span><strong>Termine o login no navegador</strong><small>Abrimos a página do ${escapeHTML(PROVIDER_NAMES[state.cloudBusy])}. Depois volte para o Kito.</small></span><button type="button" class="button subtle" data-action="cloud-cancel">Cancelar</button></div></div>`;
-  return `<p class="panel-description">Entre para ligar o Kito à sua conta. A cópia dos dados na conta chega numa próxima atualização.</p>
+  return `<p class="panel-description">Entre para guardar os seus dados na conta, com finanças e bancos, e recuperar tudo em outro computador.</p>
     <div class="settings-list"><div class="settings-row"><span><strong>Entrar no Kito</strong><small>Abre o seu navegador. O Kito não vê a sua senha.</small></span><span class="cloud-buttons">${providerButtons()}</span></div></div>`;
 }
 function syncPanel(){
@@ -2485,11 +2511,19 @@ document.addEventListener('click',async event=>{
   if(action==='cloud-signin'){
     const provider=target.dataset.value;
     state.cloudBusy=provider;render();
-    try{state.cloud=await window.wndCloud.signIn(provider);toast('Você entrou na sua conta.');}
+    try{await afterSignIn(await window.wndCloud.signIn(provider));}
     catch(error){const message=cloudMessage(error);if(!/novo login|cancelado/i.test(message))toast(message,'error');}
     finally{if(state.cloudBusy===provider){state.cloudBusy=null;render();}}
     return;
   }
+  if(action==='cloud-backup')return withBusy(target,async()=>{
+    const choice=target.dataset.value;
+    if(choice==='cloud'&&!await confirmKito('Trocar os dados deste computador pelos da conta? Antes, o Kito guarda uma cópia dos dados atuais na pasta backups.'))return;
+    if(choice==='local'&&!await confirmKito('Substituir a cópia da conta pelos dados deste computador?'))return;
+    state.cloudBackup=await window.wndCloud.backupSync(choice);
+    if(state.cloudBackup.restored)await load({forceRender:true});
+    render();toast(state.cloudBackup.error||(state.cloudBackup.conflict?'Escolha qual cópia vale.':'Cópia na conta atualizada.'),state.cloudBackup.error?'error':'success');
+  });
   if(action==='cloud-cancel'){state.cloudBusy=null;state.cloud=await window.wndCloud.cancel();render();return;}
   if(action==='cloud-signout')return withBusy(target,async()=>{
     if(!await confirmKito('Sair da conta neste computador? Os dados daqui não são apagados.'))return;

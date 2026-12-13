@@ -406,6 +406,21 @@ async function createDesktopWindow() {
   setGroqKeyProvider(() => groqKey || process.env.GROQ_API_KEY);
   const { createCloudAuth } = await import('../cloud.mjs');
   const cloudAuth = createCloudAuth({ readSession: readCloudSession, writeSession: writeCloudSession, openBrowser: url => shell.openExternal(url) });
+  const { createCloudBackup } = await import('../cloud-backup.mjs');
+  const cloudBackup = createCloudBackup({ auth: cloudAuth });
+  const syncCloud = () => cloudBackup.sync().catch(error => console.error(`Cópia na conta: ${error.message}`));
+  if (!isolatedTestData) {
+    setTimeout(syncCloud, 8000);
+    setInterval(syncCloud, 60000);
+  }
+  ipcMain.handle('wnd:cloud-backup-status', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    return cloudBackup.status();
+  });
+  ipcMain.handle('wnd:cloud-backup-sync', (event, choice) => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    return cloudBackup.sync(['cloud', 'local'].includes(choice) ? choice : undefined);
+  });
   ipcMain.handle('wnd:cloud-status', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return cloudAuth.status();
@@ -413,6 +428,8 @@ async function createDesktopWindow() {
   ipcMain.handle('wnd:cloud-signin', async (event, provider) => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     const result = await cloudAuth.signIn(provider);
+    // Antes de responder: num computador novo, os dados voltam antes da entrevista inicial.
+    result.backup = await cloudBackup.sync().catch(error => ({ error: error.message }));
     if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
     return result;
   });

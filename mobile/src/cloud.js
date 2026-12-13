@@ -10,6 +10,7 @@ const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-
 
 export function createCloudAuth({ storage, openUrl, fetchImpl = (...args) => fetch(...args) }) {
   let user = null;
+  let refreshing = null;
 
   async function request(path, body, accessToken) {
     const response = await fetchImpl(`${CLOUD_URL}/auth/v1/${path}`, {
@@ -68,5 +69,22 @@ export function createCloudAuth({ storage, openUrl, fetchImpl = (...args) => fet
     } catch { /* sessão local já removida */ }
   }
 
-  return { load, signIn, handleUrl, signOut, user: () => user };
+  // O Supabase troca o refresh token a cada uso: uma renovação por vez, gravada antes de usar.
+  async function accessToken() {
+    const session = await read(SESSION);
+    if (!session?.access_token) throw Error('Entre na sua conta para continuar.');
+    let expires = 0;
+    try { expires = JSON.parse(atob(session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch { /* renova */ }
+    if (expires - Date.now() > 60000) return session.access_token;
+    refreshing ||= request('token?grant_type=refresh_token', { refresh_token: session.refresh_token })
+      .then(async data => {
+        if ((await read(SESSION))?.refresh_token !== session.refresh_token) throw Error('A sessão mudou. Tente de novo.');
+        await storage.set(SESSION, JSON.stringify({ access_token: data.access_token, refresh_token: data.refresh_token, user: session.user }));
+        return data.access_token;
+      })
+      .finally(() => { refreshing = null; });
+    return refreshing;
+  }
+
+  return { load, signIn, handleUrl, signOut, accessToken, user: () => user };
 }
