@@ -842,7 +842,7 @@ function hojeMoney(){
   if(untouched)return `<section class="panel hoje-money finance-panel is-empty">
     <div class="hoje-head"><h2>Dinheiro em ${escapeHTML(monthName(month))}</h2>${sectionLink('finance','Finanças')}</div>
     <div class="hoje-welcome"><img src="/kito-mark.png" alt=""><h3>Seu mês começa aqui</h3>
-      <p>Registre um gasto ou uma entrada, ou conecte seu banco em Finanças. O gráfico do mês aparece neste espaço.</p>
+      <p>Registre um gasto ou uma entrada, ou importe o extrato em Finanças. O gráfico do mês aparece neste espaço.</p>
       ${button('Novo lançamento','add-finance')}</div></section>`;
   let spentNote='';
   if(series?.previous.length&&!hideBalances){
@@ -1294,7 +1294,7 @@ async function connectMail() {
     }
   }
 }
-document.addEventListener('toggle',event=>{if(event.target.matches?.('.mail-advanced'))state.mailAdvanced=event.target.open;},true);
+document.addEventListener('toggle',event=>{if(event.target.matches?.('.bank-advanced'))state.bankAdvanced=event.target.open;else if(event.target.matches?.('.mail-advanced'))state.mailAdvanced=event.target.open;},true);
 async function cancelMailConnect() {
   if (!state.mailConnecting || state.mailCancelling) return;
   const attemptId = ++mailAuthAttemptId;
@@ -1647,7 +1647,7 @@ function financeView(){
   const filteredMovements=filteredBankTransactions();
   const currentMonth=localDay().slice(0,7);
   const month=state.financeMonth||currentMonth;
-  const heading=pageHeading('Finanças','Quanto entrou, quanto saiu e para onde foi o seu dinheiro.',`<div class="page-actions">${balanceButton()}${button('Novo lançamento','add-finance')}</div>`);
+  const heading=pageHeading('Finanças','Quanto entrou, quanto saiu e para onde foi o seu dinheiro.',`<div class="page-actions">${balanceButton()}${button('Importar extrato','import-statement','download','button outline')}${button('Novo lançamento','add-finance')}</div>`);
   const toolbar=`<div class="finance-toolbar">
     <div class="month-stepper" role="group" aria-label="Mês exibido">
       <button type="button" class="icon-button" data-action="finance-month" data-value="prev" aria-label="Mês anterior">${icon('chevron',16)}</button>
@@ -1696,7 +1696,7 @@ function financeView(){
       ${avg?`<div class="finance-averages"><div><span>Média mensal de entradas</span><strong>${displayMoney(avg.incomeCents)}</strong></div><div><span>Média mensal de gastos</span><strong>${displayMoney(avg.expenseCents)}</strong></div><div><span>Sobra média</span><strong>${displayMoney(avg.netCents)}</strong></div><small>Médias calculadas com ${avg.months===1?'o mês anterior':`os ${avg.months} meses anteriores`}</small></div>`:''}
     </section>`
     :`<section class="panel finance-chart-panel">${cardHeading('Ritmo do mês',`<span class="chart-legend"><span class="legend-dot tone-orange"></span>Gastos do dia<span class="legend-line"></span>Saldo acumulado</span>`)}
-      ${t.movements?dailyChart(ov.daily):'<p class="finance-empty-line">Nenhuma movimentação neste mês. Registre um lançamento ou sincronize seus bancos.</p>'}
+      ${t.movements?dailyChart(ov.daily):'<p class="finance-empty-line">Nenhuma movimentação neste mês. Registre um lançamento ou importe o extrato do banco.</p>'}
     </section>`;
   const categories=ov.categories||[];
   const where=`<section class="panel finance-where">
@@ -1782,13 +1782,20 @@ function financeView(){
     </div>
     <div id="bank-results" class="transaction-list">${bankResultsMarkup(statementList)}</div>
     ${!state.bankShowAll&&(monthStatement.length>STATEMENT_LIMIT||bankTransactions.length>monthStatement.length)?`<button type="button" class="list-more" data-action="bank-show-all">Ver extrato completo</button>`:state.bankShowAll?`<button type="button" class="list-more" data-action="bank-show-all">Mostrar só ${escapeHTML(monthLabel(month))}</button>`:''}`);
-  const banksSection=`<section class="finance-banks" aria-label="Bancos conectados">
-    <div class="finance-section-heading"><div><h2>Bancos</h2><p>${configured?(connected?`${connected} ${connected===1?'conexão':'conexões'} pelo Open Finance (Pluggy).${syncTimes.length?` Última importação em ${fmtTime(new Date(Math.min(...syncTimes)).toISOString())}.`:''}`:'Pluggy configurado. Adicione os itemIds das suas conexões.'):'Conecte suas contas pelo Pluggy para importar o extrato automaticamente.'}</p></div>
+  const pluggySteps=`<p>No <strong>Dashboard Pluggy</strong>, abra a aba <strong>Demo</strong>, conecte o <strong>MeuPluggy</strong> com sua conta e copie os <strong>itemIds</strong> em “Itens Conectados”. Adicione cada itemId aqui.</p>
+      <a href="https://dashboard.pluggy.ai" target="_blank" rel="noopener noreferrer" class="bank-guide-link">Abrir Dashboard Pluggy ${icon('external',15)}</a>
+      ${!window.wndBank?'<p class="help-text">Na versão web, configure PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no ambiente do servidor e reinicie-o.</p>':''}`;
+  // Sem Pluggy, o caminho é o extrato; a conexão automática fica como opção avançada.
+  const banksSection=!configured&&!connected?`<section class="finance-banks" aria-label="Extrato do banco">
+    <div class="finance-section-heading"><div><h2>Extrato do banco</h2><p>Baixe o extrato ou a fatura no app ou site do seu banco, em OFX ou CSV, e importe aqui.</p></div></div>
+    <div class="panel bank-onboarding"><p>Antes de gravar, o Kito mostra o que vai entrar. Importar o mesmo arquivo de novo não repete lançamentos.</p>
+      <div class="bank-hero-actions">${button('Escolher arquivo','import-statement','download','button outline')}</div></div>
+    <details class="mail-change-config mail-advanced bank-advanced" ${state.bankAdvanced?'open':''}><summary>Avançado: conectar o banco pelo Pluggy (Open Finance)</summary>${pluggySteps}${bankActions}</details>
+  </section>`:`<section class="finance-banks" aria-label="Bancos conectados">
+    <div class="finance-section-heading"><div><h2>Bancos</h2><p>${configured?(connected?`${connected} ${connected===1?'conexão':'conexões'} pelo Open Finance (Pluggy).${syncTimes.length?` Última importação em ${fmtTime(new Date(Math.min(...syncTimes)).toISOString())}.`:''}`:'Pluggy configurado. Adicione os itemIds das suas conexões.'):'Credenciais removidas. Configure o Pluggy de novo para atualizar as conexões.'}</p></div>
       <div class="bank-balance"><span>Saldo em conta</span><strong>${bank.balanceCents===null||bank.balanceCents===undefined?'—':displayBankMoney(bank.balanceCents)}</strong><small>${bank.balanceCents==null?'Após sincronizar todas as contas em reais':'Contas em BRL, sem cartão de crédito'}</small></div></div>
     ${bankActions}
-    ${!connected?`<div class="panel bank-onboarding"><p>No <strong>Dashboard Pluggy</strong>, abra a aba <strong>Demo</strong>, conecte o <strong>MeuPluggy</strong> com sua conta e copie os <strong>itemIds</strong> em “Itens Conectados”. Adicione cada itemId aqui.</p>
-      <a href="https://dashboard.pluggy.ai" target="_blank" rel="noopener noreferrer" class="bank-guide-link">Abrir Dashboard Pluggy ${icon('external',15)}</a>
-      ${!window.wndBank?'<p class="help-text">Na versão web, configure PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no ambiente do servidor e reinicie-o.</p>':''}</div>`:`${connections}
+    ${!connected?`<div class="panel bank-onboarding">${pluggySteps}</div>`:`${connections}
       ${accounts.length?`<div class="bank-account-grid">${accounts.map(a=>`<article class="panel bank-account">
         <div class="bank-account-top">${iconTile(a.type==='CREDIT'?'card':'bank',a.type==='CREDIT'?'indigo':'blue',{size:'sm'})}<span>${text(a.type==='CREDIT'?'Cartão de crédito':a.type==='BANK'?'Conta bancária':a.type||'Conta')}</span><span class="bank-account-currency">${text(a.currency)}</span></div>
         <h3>${text(a.name)}</h3><strong>${displayBankMoney(a.balance_cents,a.currency)}</strong><small>${escapeHTML(accountSubtype(a.subtype))}</small>
@@ -2099,6 +2106,38 @@ function confirmKito(message) {
 }
 const field = (label,name,placeholder='',type='text',required=false,attrs='')=>`<label class="form-field"><span>${label}</span><input name="${name}" type="${type}" placeholder="${placeholder}" ${required?'required':''} ${attrs}></label>`;
 const formActions = (label) => `<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Cancelar</button><button type="submit" class="button primary">${icon('check',16)}${label}</button></div>`;
+// Extrato: escolher o arquivo, conferir a prévia e só então gravar.
+let statementContent='';
+function chooseStatement(){
+  const input=document.createElement('input');
+  input.type='file';input.accept='.ofx,.csv,.txt';input.id='statement-file';input.hidden=true;
+  document.querySelector('#statement-file')?.remove();document.body.append(input);
+  input.addEventListener('change',async()=>{
+    const file=input.files[0];input.remove();
+    if(!file)return;
+    if(file.size>2*1024*1024)return toast('Arquivo grande demais. Exporte um período menor.','error');
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+    statementContent=btoa(binary);
+    try{showStatementPreview(await api('/api/finance/statement',{content:statementContent}),file.name);}
+    catch(error){statementContent='';toast(error.message,'error');}
+  });
+  input.click();
+}
+function showStatementPreview(p,name){
+  const left=[p.duplicates?`${plural(p.duplicates,'já estava no Kito','já estavam no Kito')}`:'',p.own?`${plural(p.own,'pagamento de fatura ou transferência sua ficou de fora','pagamentos de fatura ou transferências suas ficaram de fora')}`:''].filter(Boolean).join('. ');
+  openDialog('Importar extrato',name,`<div class="statement-preview">
+    ${p.fresh?`<p><strong>${plural(p.fresh,'lançamento novo','lançamentos novos')}</strong> de ${fmtDate(p.from)} a ${fmtDate(p.to)}. Entradas ${money(p.incomeCents)}, saídas ${money(p.expenseCents)}.</p>`:'<p><strong>Nada novo para importar.</strong></p>'}
+    ${left?`<p class="help-text">${left}.</p>`:''}
+    <div class="list-plain">${p.sample.map(row=>`<div class="list-row"><div class="row-body"><strong>${text(row.description)}</strong><small>${escapeHTML(fmtDate(row.occurred_on))} · ${text(row.category)}</small></div><span class="row-value ${row.type==='income'?'income-value':''}">${row.type==='income'?'+':'−'} ${money(row.amount_cents)}</span></div>`).join('')}</div>
+    ${p.fresh>p.sample.length?`<p class="help-text">E mais ${p.fresh-p.sample.length}.</p>`:''}
+    <label class="statement-invert"><input type="checkbox" class="custom-check" data-action="statement-invert" data-name="${escapeHTML(name)}" ${p.invert?'checked':''}> <span>Entradas e saídas trocadas (comum em fatura de cartão)</span></label>
+    <div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Cancelar</button>${p.fresh?`<button type="button" class="button primary" data-action="statement-confirm" data-invert="${p.invert}" data-month="${p.to.slice(0,7)}">Importar ${p.fresh}</button>`:''}</div></div>`);
+}
+function showStatementDone(result){
+  openDialog('Extrato importado','Finanças',`<p>${plural(result.fresh,'lançamento foi gravado','lançamentos foram gravados')}. Confira as categorias e edite o que precisar.</p>
+    <div class="form-actions"><button type="button" class="button outline" data-action="statement-undo" data-batch="${escapeHTML(result.batch)}">Desfazer importação</button><button type="button" class="button primary" data-action="close-dialog">Concluir</button></div>`);
+}
 function addDialog(kind, data=null){
   let title='',content='';
   if(kind==='job'){
@@ -2626,6 +2665,16 @@ document.addEventListener('click',async event=>{
   });
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
+  if(action==='import-statement')return chooseStatement();
+  if(action==='statement-invert')return withBusy(target,async()=>showStatementPreview(await api('/api/finance/statement',{content:statementContent,invert:target.checked}),target.dataset.name));
+  if(action==='statement-confirm')return withBusy(target,async()=>{
+    const result=await api('/api/finance/statement',{content:statementContent,invert:target.dataset.invert==='true',commit:true});
+    statementContent='';closeDialog();await load();await showFinanceMonth(target.dataset.month);showStatementDone(result);
+  });
+  if(action==='statement-undo')return withBusy(target,async()=>{
+    const {removed}=await api('/api/finance/statement/undo',{batch:target.dataset.batch});
+    closeDialog();await load();await showFinanceMonth(state.financeMonth);toast(`Importação desfeita: ${plural(removed,'lançamento removido','lançamentos removidos')}.`);
+  });
   if(action==='edit-space')return addDialog('space-edit');
   if(action==='delete-space')return withBusy(target,async()=>{
     const s=spaceForView();if(!s||!await confirmKito(`Excluir o espaço "${s.title}" e todos os blocos?`))return;

@@ -1941,3 +1941,9 @@ html:has(.login-gate[open]) { overflow: hidden; }
 
 @media (max-width: 740px) { .dialog-header { touch-action: none; cursor: grab; } }
 @media (prefers-reduced-motion: reduce) { .button.is-busy::before { animation: motion-show 1ms 150ms forwards !important; } }
+
+.statement-preview { display: flex; flex-direction: column; gap: 12px; }
+.statement-preview .list-plain { max-height: 280px; overflow: auto; }
+.statement-invert { display: flex; align-items: center; gap: 8px; }
+.bank-advanced { margin-top: 12px; }
+.bank-advanced .bank-hero-actions { margin-top: 12px; justify-content: flex-start; }

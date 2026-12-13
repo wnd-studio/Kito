@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath, markApplied, setStage, recordFollowUp, snoozeFollowUp, followUpDueAt, funnelStats } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep } from './hub.mjs';
+import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep, importStatement, undoStatementImport } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { askAssistant, assistantStatus, AssistantError } from './finance-assistant.mjs';
@@ -142,9 +142,9 @@ function json(res,code,body) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
   res.end(JSON.stringify(body));
 }
-async function body(req) {
+async function body(req, limit=100000) {
   let text='';
-  for await (const chunk of req) {text+=chunk.toString();if(text.length>100000)throw new RequestError('Corpo da requisição grande demais.');}
+  for await (const chunk of req) {text+=chunk.toString();if(text.length>limit)throw new RequestError('Corpo da requisição grande demais.');}
   try { return JSON.parse(text || '{}'); }
   catch { throw new RequestError('Requisição inválida.'); }
 }
@@ -271,7 +271,8 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='POST') {
       if(req.headers.origin!==BASE || req.headers['x-csrf-token']!==csrf || !String(req.headers['content-type']||'').startsWith('application/json')) return json(res,403,{error:'Origem ou token inválido.'});
-      const data=await body(req);
+      // O extrato chega em base64 e é bem maior que os outros pedidos.
+      const data=await body(req, url.pathname==='/api/finance/statement'?3_000_000:undefined);
       if(url.pathname==='/api/sync/account'){
         const account=createSyncAccount(data);
         await startSyncServer();
@@ -306,6 +307,8 @@ const server=http.createServer(async(req,res)=>{
       }
       if(url.pathname==='/api/tasks')return json(res,200,{ok:true,...addTask(data)});
       if(url.pathname==='/api/routines')return json(res,200,{ok:true,...addRoutine(data)});
+      if(url.pathname==='/api/finance/statement')return json(res,200,{ok:true,...importStatement(data)});
+      if(url.pathname==='/api/finance/statement/undo')return json(res,200,{ok:true,...undoStatementImport(data.batch)});
       if(url.pathname==='/api/transactions')return json(res,200,{ok:true,...addTransaction(data)});
       if(url.pathname==='/api/finance/assistant'){
         // Os números saem do banco local; o que o cliente mandar além da pergunta e do mês é ignorado.

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { dbPath, canonicalUrl } from './core.mjs';
 import { BANK_CATEGORIES, bankInsights, classifyBankTransaction, transactionKind, financeOverview,
   categoryInfo, resolveCategoryName, standardExpenseCategory, standardIncomeCategory, monthOffset } from './bank-insights.mjs';
+import { parseStatement, entryKeys, isOwnMovement } from './statement-import.mjs';
 import { DEFAULT_JOB_PREFERENCES, JOB_SOURCE_IDS, LEGACY_JOB_PREFERENCES, upgradeSources, validateJobPreferences } from './job-preferences.mjs';
 
 const db = new DatabaseSync(dbPath);
@@ -83,6 +84,13 @@ CREATE TABLE IF NOT EXISTS hub_health_sleep (day TEXT PRIMARY KEY, bed TEXT NOT 
 db.exec('PRAGMA foreign_keys=ON');
 if (!db.prepare('PRAGMA table_info(bank_items)').all().some(column => column.name === 'source_updated_at')) {
   db.exec('ALTER TABLE bank_items ADD COLUMN source_updated_at TEXT');
+}
+
+// Lançamentos vindos de extrato: a chave evita repetir; o lote permite desfazer a importação.
+for (const column of ['source_key','import_batch']) {
+  if (!db.prepare('PRAGMA table_info(hub_transactions)').all().some(row => row.name === column)) {
+    db.exec(`ALTER TABLE hub_transactions ADD COLUMN ${column} TEXT`);
+  }
 }
 
 const ISO = () => new Date().toISOString();
@@ -366,6 +374,48 @@ export function editTransaction(id,d){
   return {ok:true,transaction:annotateTransaction(db.prepare('SELECT * FROM hub_transactions WHERE id=?').get(idNum(id)))};
 }
 export function deleteTransaction(id){changes('DELETE FROM hub_transactions WHERE id=?',idNum(id));return {ok:true};}
+
+// Primeiro devolve a prévia; só grava quando `commit` é verdadeiro.
+export function importStatement(data) {
+  if (!data || typeof data.content !== 'string' || !data.content) throw Error('Escolha o arquivo do extrato.');
+  const statement = parseStatement(Buffer.from(data.content, 'base64'));
+  // Em algumas faturas de cartão o gasto vem positivo; a pessoa pode inverter na prévia.
+  const invert = typeof data.invert === 'boolean' ? data.invert : statement.card && statement.format === 'csv';
+  const keys = entryKeys(statement);
+  const known = db.prepare('SELECT 1 FROM hub_transactions WHERE source_key=?');
+  let duplicates = 0, own = 0;
+  const fresh = [];
+  statement.entries.forEach((entry, index) => {
+    const cents = invert ? -entry.cents : entry.cents;
+    if (isOwnMovement(entry.description, { card: statement.card, cents })) own++;
+    else if (known.get(keys[index])) duplicates++;
+    else {
+      const type = cents < 0 ? 'expense' : 'income';
+      const description = str(entry.description, 200);
+      fresh.push({ description, type, amount_cents: Math.abs(cents), occurred_on: entry.date, key: keys[index],
+        category: type === 'income' ? standardIncomeCategory('', description) : standardExpenseCategory('', description) });
+    }
+  });
+  const sum = type => fresh.filter(row => row.type === type).reduce((total, row) => total + row.amount_cents, 0);
+  const dates = fresh.map(row => row.occurred_on).sort();
+  const summary = { format: statement.format, invert, total: statement.entries.length, fresh: fresh.length, duplicates, own,
+    incomeCents: sum('income'), expenseCents: sum('expense'), from: dates[0] || null, to: dates.at(-1) || null,
+    sample: fresh.slice(0, 8).map(({ key, ...row }) => row) };
+  if (data.commit !== true || !fresh.length) return summary;
+  const batch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const insert = db.prepare('INSERT INTO hub_transactions(description,type,amount_cents,category,occurred_on,created_at,source_key,import_batch) VALUES(?,?,?,?,?,?,?,?)');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of fresh) insert.run(row.description, row.type, row.amount_cents, row.category, row.occurred_on, ISO(), row.key, batch);
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  return { ...summary, batch };
+}
+export function undoStatementImport(batch) {
+  const id = str(batch, 40);
+  if (!id) throw Error('Importação inexistente.');
+  return { removed: Number(changes('DELETE FROM hub_transactions WHERE import_batch=?', id).changes) };
+}
 
 export function addFinanceBill(data) {
   const description = requireText(data.description, 'Descrição');
