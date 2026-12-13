@@ -1776,7 +1776,9 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 :root[data-theme="dark"] .ka-shadow { fill: rgba(0, 0, 0, .45); }
 .assistant-stage { position: relative; height: 70px; margin-bottom: -4px; display: flex; align-items: flex-end; }
 
-#kito-splash { position: absolute; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 18px; background: var(--bg); }
+#kito-splash { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 18px; margin: 0; background: var(--bg); -webkit-app-region: drag; }
+#kito-splash.is-replay { pointer-events: none; -webkit-app-region: no-drag; }
+:root[data-boot], :root[data-boot] body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
 #kito-splash .ks-stage { width: 168px; }
 #kito-splash .ka-wrap { cursor: default; }
 .ks-text { margin: 0; color: var(--label-2); font-size: 15px; }

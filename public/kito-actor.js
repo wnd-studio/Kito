@@ -244,6 +244,9 @@
 
   // Abertura: o Kito cai, se acomoda e, quando o app termina de carregar, pula e sobe para fora da tela.
   const splash = document.getElementById('kito-splash');
+  // No Windows a primeira tela (desktop/boot.html) já fez a entrada; a página do app só continua.
+  const booting = document.documentElement.hasAttribute('data-boot');
+  const booted = !booting && Boolean(window.wndPrefs);
   let finished = false;
   if (splash) {
     const stage = splash.querySelector('.ks-stage');
@@ -251,18 +254,17 @@
     actor.keepAlive = true;
     stage.replaceChildren(actor.el);
     const started = Date.now();
-    const place = () => { splash.style.top = `${document.querySelector('.topbar')?.offsetHeight || 0}px`; };
-    place();
     const intro = (async () => {
-      if (reduced()) return;
-      await actor.enter();
+      if (reduced() || booted) return;
+      // Na primeira tela o Kito já aparece no lugar e só pula; no navegador ele cai de cima.
+      if (booting) await actor.hop(); else await actor.enter();
       actor.talk(500);
     })();
     const leave = async () => {
       if (finished) return;
       finished = true;
       await intro;
-      const left = 600 -(Date.now() - started);
+      const left = (booted ? 150 : 600) - (Date.now() - started);
       if (left > 0) await wait(left);
       if (reduced()) { splash.remove(); return; }
       actor.talk(0);
@@ -280,9 +282,34 @@
       actor.destroy();
     };
     window.kitoSplash = { finish: leave };
-    // Rede de segurança: a abertura nunca prende o app.
-    setTimeout(leave, 12000);
+    // Rede de segurança: a abertura nunca prende o app (a primeira tela só espera o app chegar).
+    if (!booting) setTimeout(leave, 12000);
   }
 
-  window.kitoActor = { create };
+  // Reabrindo pela bandeja: o app já está pronto, então a marca só passa por cima e não bloqueia toques.
+  let replaying = false;
+  async function replay() {
+    if (replaying || reduced() || document.getElementById('kito-splash')) return;
+    replaying = true;
+    const layer = document.createElement('div');
+    layer.id = 'kito-splash';
+    layer.className = 'is-replay';
+    layer.setAttribute('aria-hidden', 'true');
+    const stage = document.createElement('div');
+    stage.className = 'ks-stage';
+    const actor = create({ size: 168 });
+    actor.keepAlive = true;
+    stage.append(actor.el);
+    layer.append(stage);
+    document.body.append(layer);
+    actor.hop(168 * 0.34, 700);
+    await wait(600);
+    layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' });
+    await wait(220);
+    layer.remove();
+    actor.destroy();
+    replaying = false;
+  }
+
+  window.kitoActor = { create, replay };
 })();

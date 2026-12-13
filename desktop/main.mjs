@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join, resolve } from 'node:path';
 import { release } from 'node:os';
 import { checkLatestRelease } from './update-check.mjs';
-import { showSplash } from './splash.mjs';
 import { downloadUpdate } from './self-update.mjs';
 import { execFile } from 'node:child_process';
 import { RUN_KEY, STARTUP_NAMES, staleStartupEntry } from './startup-repair.mjs';
@@ -49,11 +48,10 @@ function micaSupported() {
 }
 const useMica = micaSupported();
 let mainWindow;
-let splash = null;
-let splashTimer = null;
 let localServer;
 let pluggyCredentials = null;
 let tray;
+let bootShownAt = 0;
 let quitting = false;
 let jobNotificationTimer;
 let automationTimer;
@@ -67,6 +65,8 @@ const startupExecutable = process.env.PORTABLE_EXECUTABLE_FILE || process.execPa
 function showMainWindow(view = '') {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
+  // Voltando da bandeja, a abertura passa de novo por cima do app, que já está pronto.
+  if (!mainWindow.isVisible()) mainWindow.webContents.executeJavaScript('window.kitoActor?.replay(); 0').catch(() => {});
   mainWindow.show();
   mainWindow.focus();
   if (view) mainWindow.webContents.executeJavaScript(`location.hash = '#${view}'`).catch(() => {});
@@ -422,7 +422,82 @@ function openExternal(url) {
   }
 }
 
+// A janela aparece antes de tudo: banco, servidor e interface carregam por trás da primeira tela.
+async function openMainWindow() {
+  const hidden = process.argv.includes('--hidden');
+  registerPreferences();
+  createWindow();
+  if (hidden || (isolatedTestData && !process.env.KITO_TEST_SPLASH)) return;
+  try {
+    await mainWindow.loadFile(join(import.meta.dirname, 'boot.html'));
+    mainWindow.show();
+    bootShownAt = Date.now();
+  } catch (error) { logError('abertura', error); }
+}
+
+const senderIsApp = event => mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+const preferencesFile = () => join(app.getPath('userData'), 'preferences.json');
+const readPreferences = () => {
+  try { return JSON.parse(readFileSync(preferencesFile(), 'utf8')) || {}; } catch { return {}; }
+};
+const writePreferences = values => {
+  const temporary = `${preferencesFile()}.tmp`;
+  writeFileSync(temporary, JSON.stringify(values));
+  renameSync(temporary, preferencesFile());
+};
+// Registradas antes da janela: a primeira tela já lê o tema.
+function registerPreferences() {
+  ipcMain.on('wnd:prefs-all', event => { event.returnValue = senderIsApp(event) ? readPreferences() : {}; });
+  ipcMain.on('wnd:prefs-set', (event, key, value) => {
+    if (!senderIsApp(event) || !/^kito\.\w{1,40}$/.test(key) || typeof value !== 'string' || value.length > 100000) return;
+    try {
+      writePreferences({ ...readPreferences(), [key]: value });
+    } catch (error) { console.error(`Preferências: ${error.message}`); }
+  });
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 620,
+    center: true,
+    show: false,
+    title: 'Kito',
+    icon: join(projectRoot, 'desktop', 'app-icon.png'),
+    backgroundColor: useMica ? '#00000000' : '#141615',
+    ...(useMica ? { backgroundMaterial: 'mica' } : {}),
+    autoHideMenuBar: true,
+    frame: false,
+    webPreferences: {
+      preload: join(import.meta.dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      devTools: !app.isPackaged
+    }
+  });
+  if (process.platform === 'win32') mainWindow.setAppDetails(windowsAppDetails());
+  const syncMaximized = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('wnd:window-maximized', mainWindow.isMaximized());
+    }
+  };
+  mainWindow.on('maximize', syncMaximized);
+  mainWindow.on('unmaximize', syncMaximized);
+  mainWindow.on('close', event => {
+    if (!quitting && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
 async function createDesktopWindow() {
+  await openMainWindow();
   configureStorage();
   const { setPluggyCredentialsProvider } = await import('../pluggy.mjs');
   pluggyCredentials = loadPluggyCredentials();
@@ -432,23 +507,6 @@ async function createDesktopWindow() {
   });
   refreshPluggyProvider();
 
-  const senderIsApp = event => mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
-  const preferencesFile = () => join(app.getPath('userData'), 'preferences.json');
-  const readPreferences = () => {
-    try { return JSON.parse(readFileSync(preferencesFile(), 'utf8')) || {}; } catch { return {}; }
-  };
-  const writePreferences = values => {
-    const temporary = `${preferencesFile()}.tmp`;
-    writeFileSync(temporary, JSON.stringify(values));
-    renameSync(temporary, preferencesFile());
-  };
-  ipcMain.on('wnd:prefs-all', event => { event.returnValue = senderIsApp(event) ? readPreferences() : {}; });
-  ipcMain.on('wnd:prefs-set', (event, key, value) => {
-    if (!senderIsApp(event) || !/^kito\.\w{1,40}$/.test(key) || typeof value !== 'string' || value.length > 100000) return;
-    try {
-      writePreferences({ ...readPreferences(), [key]: value });
-    } catch (error) { console.error(`Preferências: ${error.message}`); }
-  });
   ipcMain.handle('wnd:updates-check', async event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return checkLatestRelease(app.getVersion());
@@ -647,31 +705,8 @@ async function createDesktopWindow() {
   });
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => allowed.has(permission));
 
-  mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 900,
-    minHeight: 620,
-    center: true,
-    show: false,
-    title: 'Kito',
-    icon: join(projectRoot, 'desktop', 'app-icon.png'),
-    backgroundColor: useMica ? '#00000000' : '#141615',
-    ...(useMica ? { backgroundMaterial: 'mica' } : {}),
-    autoHideMenuBar: true,
-    frame: false,
-    webPreferences: {
-      preload: join(import.meta.dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-      devTools: !app.isPackaged
-    }
-  });
-
-  if (process.platform === 'win32') mainWindow.setAppDetails(windowsAppDetails());
-
+  // Fechada durante a abertura: não recria.
+  if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (URL.canParse(url) && new URL(url).origin !== localOrigin) openExternal(url);
     return { action: 'deny' };
@@ -681,27 +716,12 @@ async function createDesktopWindow() {
     event.preventDefault();
     openExternal(url);
   });
-  const syncMaximized = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('wnd:window-maximized', mainWindow.isMaximized());
-    }
-  };
-  mainWindow.on('maximize', syncMaximized);
-  mainWindow.on('unmaximize', syncMaximized);
-  mainWindow.once('ready-to-show', () => {
-    if (!process.argv.includes('--hidden')) mainWindow.show();
-    clearTimeout(splashTimer);
-    splash?.close();
-    splash = null;
-  });
-  mainWindow.on('close', event => {
-    if (!quitting && tray) {
-      event.preventDefault();
-      mainWindow.hide();
-    }
-  });
-  mainWindow.on('closed', () => { mainWindow = null; });
-  await mainWindow.loadURL(localUrl);
+  // Sem a primeira tela (bandeja ou teste), a janela aparece quando o app estiver desenhado.
+  if (!process.argv.includes('--hidden')) mainWindow.once('ready-to-show', () => mainWindow?.show());
+  // Deixa o Kito terminar de pousar antes de trocar de página (a entrada dura uns 0,8 s).
+  const landing = 700 - (Date.now() - bootShownAt);
+  if (landing > 0) await new Promise(done => setTimeout(done, landing));
+  if (mainWindow && !mainWindow.isDestroyed()) await mainWindow.loadURL(localUrl);
 }
 
 if (hasSingleInstance) {
@@ -719,13 +739,6 @@ if (hasSingleInstance) {
     return mainWindow.isMaximized();
   });
   app.whenReady().then(async () => {
-    if ((!isolatedTestData || process.env.KITO_TEST_SPLASH) && !process.argv.includes('--hidden')) {
-      // Só aparece se a abertura demorar: em máquina rápida a janela principal entra antes e nada pisca.
-      const delay = Number(process.env.KITO_SPLASH_DELAY ?? 350);
-      splashTimer = setTimeout(() => {
-        try { splash = showSplash(projectRoot, join(projectRoot, 'desktop', 'app-icon.png')); } catch { splash = null; }
-      }, delay);
-    }
     app.setAppUserModelId(APP_USER_MODEL_ID);
     try { ensureStartMenuShortcut(); }
     catch (error) { console.error(`Atalho do Menu Iniciar: ${error.message}`); }
@@ -748,8 +761,6 @@ if (hasSingleInstance) {
         console.error(`Sincronização bancária: ${error.message}`)), 3600000);
     }
   }).catch(error => {
-    clearTimeout(splashTimer);
-    splash?.close();
     dialog.showErrorBox('Não foi possível iniciar o Kito', error.message);
     app.quit();
   });
