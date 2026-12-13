@@ -12,7 +12,7 @@ As senhas e chaves que você informa (Gmail, Pluggy, Groq) ficam cifradas pelo p
 
 ## O que sai do aparelho
 
-Cada item abaixo só acontece se você usar o recurso.
+Cada item abaixo só acontece se você usar o recurso. Dois são automáticos no Windows: o app verifica atualizações ao abrir e, depois que você informa o que procura, faz uma busca de vagas por dia (dá para desligar em Configurações).
 
 | Recurso | Para quem vai | O que vai |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ No seu aparelho, até você apagar. Na conta, até você apagar a cópia ou excl
 Você pode ver, corrigir, levar e apagar os seus dados:
 
 - **No aparelho:** dentro do próprio app. Desinstalar não apaga a pasta `%APPDATA%\Kito`; apague-a se quiser remover tudo.
-- **Na nuvem:** em Configurações → Conta e celular → **Excluir a conta** (apaga a conta e a cópia).
+- **Na nuvem:** no Kito para Windows, em Configurações → Conta e celular → **Excluir a conta** (apaga a conta e as cópias). No celular ainda não há esse botão.
 - **Google:** a autorização também pode ser retirada em [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
 Para dúvidas e pedidos previstos no art. 18 da LGPD, abra um [chamado no GitHub](https://github.com/wnd-studio/Kito/issues). A página é pública: não escreva dados pessoais nela.

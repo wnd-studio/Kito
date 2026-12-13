@@ -45,3 +45,18 @@ test('celular: envia, restaura num aparelho vazio e não sobrescreve o que outro
   await one.sync('cloud');
   assert.deepEqual(first.tasks.map(task => task.id), [1, 2]);
 });
+
+test('celular: traz a cópia do computador com a senha dela, sem mexer na linha do PC', async () => {
+  const { deriveKey, seal } = await import('../../public/vault.js');
+  const pc = { format: 'kito-desktop', version: 1, tables: { hub_tasks: [{ id: 3, title: 'Do PC', done: 0 }] } };
+  const data = await seal(pc, await deriveKey('senha-do-pc-1', undefined, 1000));
+  const calls = [];
+  let phone = empty();
+  const backup = createCloudBackup({ auth, iterations: 1000, storage: memory(), getData: () => phone, applyData: async value => { phone = value; },
+    fetchImpl: async (url, { method = 'GET' } = {}) => { calls.push(`${method} ${url}`); return { ok: true, status: 200, json: async () => [{ data }] }; } });
+  await assert.rejects(backup.pullComputer('senha-errada'), /incorreta/);
+  assert.equal(phone.tasks.length, 0);
+  await backup.pullComputer('senha-do-pc-1');
+  assert.equal(phone.tasks[0].title, 'Do PC');
+  assert.ok(calls.every(call => call.startsWith('GET ') && call.includes('kind=eq.desktop')));
+});

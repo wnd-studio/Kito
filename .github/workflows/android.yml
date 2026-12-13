@@ -7,6 +7,7 @@ on:
       - 'mobile/**'
       - 'public/vault.js'
       - 'public/motion.js'
+      - 'bank-insights.mjs'
       - '.github/workflows/android.yml'
     tags: ['v*']
   workflow_dispatch:

@@ -3,6 +3,8 @@
 import { CLOUD_KEY, CLOUD_URL } from './cloud.js';
 import { checkPassphrase, deriveKey, isSealed, open, seal, WRONG_PASSPHRASE } from '../../public/vault.js';
 
+import { fromComputer } from './from-computer.js';
+
 const STATE = 'kito.mobile.backup.v1';
 const VAULT = 'kito.mobile.vault.v1';
 const BEFORE = 'kito.mobile.before-restore';
@@ -155,5 +157,21 @@ export function createCloudBackup({ auth, storage, getData, applyData, fetchImpl
     });
   }
 
-  return { load, sync, status, setPassphrase, reset, forget: () => keepVault(null) };
+  // Só lê a cópia do PC (senha da cópia DO COMPUTADOR); nada é gravado na linha dele.
+  async function pullComputer(passphrase) {
+    const user = auth.user();
+    if (!user) throw Error('Entre na conta primeiro.');
+    return exclusive(async () => {
+      const row = (await rest(`?user_id=eq.${encodeURIComponent(user.id)}&kind=eq.desktop&select=data`))[0];
+      if (!row) throw Error('O computador ainda não salvou uma cópia nesta conta.');
+      const content = isSealed(row.data)
+        ? await open(row.data, await deriveKey(passphrase, row.data.salt, row.data.iter))
+        : row.data;
+      const received = fromComputer(content);
+      await storage.set(BEFORE, JSON.stringify(getData()));
+      await applyData(received);
+    });
+  }
+
+  return { load, sync, status, setPassphrase, reset, pullComputer, forget: () => keepVault(null) };
 }

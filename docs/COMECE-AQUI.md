@@ -37,6 +37,8 @@
 
 Em **Configurações → Conta e celular**, entre e crie a **senha da cópia**. Anote-a: se você esquecer, a cópia não pode ser aberta.
 
+No celular, depois de entrar, use **Trazer dados do computador** e digite a senha da cópia criada no PC.
+
 ## Deu problema?
 
 **Configurações → Sobre → Relatar um problema.** A página é pública: não escreva senhas, e-mails nem dados do banco.

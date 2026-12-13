@@ -8,7 +8,7 @@ import { Share } from '@capacitor/share';
 import { Browser } from '@capacitor/browser';
 import { setupRubberBand } from './rubber.js';
 import { createCloudAuth } from './cloud.js';
-import { createCloudBackup } from './backup.js';
+import { createCloudBackup, hasData } from './backup.js';
 import { App } from '@capacitor/app';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { initialData, normalizeData, today, month, money, parseCents, safeUrl, billForMonth, newEntry,
@@ -519,6 +519,36 @@ function openPassphraseGate(mode) {
   document.body.appendChild(gate);
   gate.showModal();
 }
+// Traz o que está na cópia do PC. A senha pedida é a da cópia do computador.
+function openComputerGate() {
+  if (document.querySelector('.pass-gate')) return;
+  const gate = document.createElement('dialog');
+  gate.className = 'login-gate pass-gate';
+  gate.setAttribute('aria-labelledby', 'pass-title');
+  gate.innerHTML = `<form class="gate-card" novalidate><div class="gate-mark" aria-hidden="true"><img src="/kito-mark.png" alt=""></div>
+    <h1 id="pass-title">Dados do computador</h1>
+    <p>Digite a senha da cópia criada no Kito para Windows.${hasData(data) ? ' O que está neste celular será trocado.' : ''}</p>
+    <label class="gate-field"><span>Senha</span><input type="password" name="passphrase" maxlength="200" autocomplete="current-password"></label>
+    <p class="gate-error" role="alert" hidden></p>
+    <button type="submit" class="primary-button">${hasData(data) ? 'Trazer e substituir' : 'Trazer'}</button>
+    <button type="button" class="gate-skip" data-pass="later">Agora não</button></form>`;
+  const form = gate.querySelector('form'), error = gate.querySelector('.gate-error');
+  const close = () => { gate.close(); gate.remove(); render(); };
+  gate.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  gate.addEventListener('click', event => { if (event.target.closest('button[data-pass]')) { event.stopPropagation(); close(); } });
+  form.addEventListener('submit', async event => {
+    event.preventDefault(); event.stopPropagation();
+    const submit = form.querySelector('[type=submit]'); submit.disabled = true; error.hidden = true;
+    try {
+      await backup.pullComputer(String(new FormData(form).get('passphrase') || ''));
+      close();
+      notify('Dados do computador no celular.');
+      scheduleBackup();
+    } catch (reason) { submit.disabled = false; error.textContent = reason.message; error.hidden = false; }
+  });
+  document.body.appendChild(gate);
+  gate.showModal();
+}
 function backupRows() {
   const status = backup.status();
   if (status.locked) return `<button class="list-row nav-row" type="button" data-action="backup-passphrase"><span class="row-body"><strong>${status.locked === 'create' ? 'Criar senha da cópia' : 'Digitar senha da cópia'}</strong><small>Nada sobe para a conta sem ela.</small></span></button>`;
@@ -556,6 +586,9 @@ async function openLoginGate() {
     <p class="gate-legal">Ao continuar, você aceita os <a href="https://github.com/wnd-studio/Kito/blob/main/docs/TERMOS.md" target="_blank" rel="noopener">termos</a> e a <a href="https://github.com/wnd-studio/Kito/blob/main/docs/PRIVACIDADE.md" target="_blank" rel="noopener">privacidade</a>.</p></div>`;
   loginGate.addEventListener('cancel', event => event.preventDefault());
   loginGate.addEventListener('click', async event => {
+    // No app, o link abre no navegador do aparelho e a tela de entrada continua aqui.
+    const link = event.target.closest('a');
+    if (link) { event.preventDefault(); event.stopPropagation(); await openLink(link.href); return; }
     const button = event.target.closest('button');
     if (!button) return;
     event.stopPropagation();
@@ -570,7 +603,7 @@ function cloudRows() {
   if (!native) return group('Sua conta', '<div class="list-row"><span class="row-body"><strong>Login no app instalado</strong><small>Entrar com Google ou GitHub funciona no app para Android e iPhone.</small></span></div>');
   const user = cloud.user();
   if (user) return group('Sua conta', `<div class="list-row">${tile('check', 'green')}<span class="row-body"><strong>${esc(user.name || user.email)}</strong><small>${esc(user.email)} · ${esc(PROVIDER_NAMES[user.provider] || user.provider)}</small></span></div>
-    <button class="list-row nav-row" type="button" data-action="cloud-signout"><span class="row-body"><strong>Sair</strong><small>Os dados continuam neste aparelho</small></span></button>${backupRows()}`, '', 'O Kito guarda uma cópia dos dados deste aparelho na sua conta.');
+    <button class="list-row nav-row" type="button" data-action="cloud-signout"><span class="row-body"><strong>Sair</strong><small>Os dados continuam neste aparelho</small></span></button>${backupRows()}${isLoggedIn() ? '' : '<button class="list-row nav-row" type="button" data-action="backup-computer"><span class="row-body"><strong>Trazer dados do computador</strong><small>Usa a cópia salva pelo Kito para Windows</small></span></button>'}`, '', 'O Kito guarda uma cópia dos dados deste aparelho na sua conta.');
   return group('Sua conta', `<div class="provider-list">${providerButtons()}</div>`, '', 'Entre para guardar os dados deste aparelho na sua conta.');
 }
 async function finishCloudLogin(url) {
@@ -853,6 +886,7 @@ document.addEventListener('click', async event => {
     return;
   }
   if (target.dataset.action === 'sync-now') { await runSync({manual: true}); return; }
+  if (target.dataset.action === 'backup-computer') { openComputerGate(); return; }
   if (target.dataset.action === 'backup-passphrase') { openPassphraseGate(backup.status().locked || 'unlock'); return; }
   if (target.dataset.action === 'backup-now' || target.dataset.action === 'backup-cloud' || target.dataset.action === 'backup-local') {
     const choice = {'backup-cloud': 'cloud', 'backup-local': 'local'}[target.dataset.action];
