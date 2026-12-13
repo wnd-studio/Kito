@@ -309,7 +309,7 @@ function unifiedMovements(manual, bank) {
       kind: income ? 'income' : 'expense', description: row.description || '',
       category: income ? standardIncomeCategory(row.category, row.description) : standardExpenseCategory(row.category, row.description),
       merchant: row.description || '',
-      id: row.id ?? null, categoryOriginal: row.category || '', type: row.type
+      id: row.id ?? null, categoryOriginal: row.category || '', type: row.type, imported: Boolean(row.import_batch)
     });
   }
   const internal = matchedInternalTransfers(bank);
@@ -456,7 +456,7 @@ export function financeOverview({ month, manual = [], bank = [], bills = null, b
       return { id: movement.id, source: movement.source, date: movement.date, description: movement.description,
         amountCents: movement.amount, kind: movement.kind, category: info.name, icon: info.icon, tone: info.tone, color: info.color,
         ...(movement.source === 'manual'
-          ? { type: movement.type, categoryOriginal: movement.categoryOriginal }
+          ? { type: movement.type, categoryOriginal: movement.categoryOriginal, imported: movement.imported }
           : { accountName: movement.accountName, institution: movement.institution, currency: movement.currency, overridden: movement.overridden }) };
     });
   const insights = bankInsights(bank, month);

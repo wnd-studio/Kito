@@ -108,3 +108,5 @@ Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem d
 2. Se mexeu em `public/`, teste no navegador ou via `npm run desktop`.
 3. Não inclua arquivos de dados, credenciais ou `release/`.
 4. Mensagem de commit no estilo do histórico (`fix: …`, `feat: …`, `ci: …`).
+
+- Suporte (v1.3.15): `desktop/error-log.mjs` grava `erros.log` no userData sempre passando por `redact` (nada de e-mail, chave, endereço ou pasta pessoal) e nada é enviado sozinho; "Relatar um problema" abre uma issue pública só com versão e Windows. "Excluir a conta" chama a função `delete_my_account` de `supabase/schema.sql` (precisa ser rodada no SQL Editor; sem ela o app avisa e não apaga nada). `desktop/startup-repair.mjs` corrige o início automático que abre versão antiga, só na cópia instalada em `%LOCALAPPDATA%\Programs\Kito`.

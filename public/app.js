@@ -634,14 +634,14 @@ function overviewFinance(){
     const bank=ov.sources?.bank||{};
     const dates=items.map(item=>Date.parse(item.last_synced_at)).filter(Number.isFinite);
     const source=state.bankLoadError?'Bancos · consulta indisponível':state.bankSyncError?'Bancos · atualização falhou':
-      items.length&&(bank.stale||items.some(item=>item.last_error||!item.last_synced_at))?'Bancos e lançamentos manuais · conexão pendente':
-      hasImportedBank&&dates.length?`Bancos e lançamentos manuais · consultados em ${fmtTime(new Date(Math.min(...dates)).toISOString())}`:'Registros manuais';
+      items.length&&(bank.stale||items.some(item=>item.last_error||!item.last_synced_at))?'Bancos e seus lançamentos · conexão pendente':
+      hasImportedBank&&dates.length?`Bancos e seus lançamentos · consultados em ${fmtTime(new Date(Math.min(...dates)).toISOString())}`:'Seus lançamentos';
     return {balance:ov.totals.netCents,income:ov.totals.incomeCents,expense:ov.totals.expenseCents,
       top:ov.categories?.[0]||null,trend:ov.comparison,source,bank:hasImportedBank};
   }
   if(!hasImportedBank || !state.banking?.insights){
     return {balance:manual.balance,income:manual.income,expense:manual.expense,
-      source:items.length?'Registros manuais · bancos aguardando sincronização':'Registros manuais',bank:false};
+      source:items.length?'Seus lançamentos · bancos aguardando sincronização':'Seus lançamentos',bank:false};
   }
   const insights=state.banking.insights;
   const dates=items.map(item=>Date.parse(item.last_synced_at)).filter(Number.isFinite);
@@ -1529,7 +1529,7 @@ function financeMovements(){
   const list=(state.financeOverview?.transactions||[]).map(t=>({
     kind:t.source==='bank'?'bank':'manual',id:t.id,description:t.description,date:t.date,amount:t.amountCents,
     type:t.kind==='income'?'income':'expense',refund:t.kind==='refund',category:t.category,icon:t.icon,tone:t.tone,
-    original:t.source==='manual'?t.categoryOriginal:'',currency:t.currency,overridden:t.overridden,
+    original:t.source==='manual'?t.categoryOriginal:'',currency:t.currency,overridden:t.overridden,imported:t.imported,
     account:t.source==='bank'?[t.institution,t.accountName].filter(Boolean).join(' · '):''}));
   const filter=state.financeCategory;
   return list.filter(m=>!filter||m.category===filter);
@@ -1546,7 +1546,7 @@ function financeMovementRow(m){
   const actions=m.kind==='manual'
     ?`<button type="button" class="quiet-icon" data-action="edit-transaction" data-id="${m.id}" aria-label="Editar ${escapeHTML(m.description)}" title="Editar">${icon('note',16)}</button><button type="button" class="quiet-icon" data-action="delete-transaction" data-id="${m.id}" aria-label="Excluir lançamento ${escapeHTML(m.description)}" title="Excluir">${icon('trash',16)}</button>`
     :`<button type="button" class="quiet-icon" data-action="edit-bank-category" data-id="${escapeHTML(m.id)}" aria-label="Alterar categoria de ${escapeHTML(m.description)}" title="Corrigir categoria">${icon('settings',16)}</button>`;
-  return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category&&m.original!=='Geral'?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):''}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
+  return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category&&m.original!=='Geral'?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):m.imported?' · Extrato':''}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
 }
 // Assistente: o histórico fica só na memória da janela e some ao fechar o Kito.
 // Sugestões que mudam com os números do mês: o que sobrou, a maior categoria, orçamento estourado, contas a vencer.
@@ -1970,7 +1970,7 @@ async function afterSignIn(result){
 function cloudPanel(){
   if(!window.wndCloud)return '<p class="panel-description">O login com Google ou GitHub funciona no aplicativo para Windows.</p>';
   const user=state.cloud?.user;
-  if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div>${backupRow()}</div>`;
+  if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div>${backupRow()}<div class="settings-row"><span><strong>Excluir a conta</strong><small>Apaga a conta e a cópia na nuvem. Os dados deste computador ficam.</small></span><button type="button" class="button danger-text" data-action="cloud-delete-account">Excluir</button></div></div>`;
   if(state.cloudBusy)return `<div class="settings-list"><div class="settings-row"><span><strong>Termine o login no navegador</strong><small>Abrimos a página do ${escapeHTML(PROVIDER_NAMES[state.cloudBusy])}. Depois volte para o Kito.</small></span><button type="button" class="button subtle" data-action="cloud-cancel">Cancelar</button></div></div>`;
   return `<p class="panel-description">Guarda tudo cifrado na sua conta, para recuperar em outro computador.</p>
     <div class="settings-list"><div class="settings-row"><span><strong>Entrar no Kito</strong><small>Abre o seu navegador. O Kito não vê a sua senha.</small></span><span class="cloud-buttons">${providerButtons()}</span></div></div>`;
@@ -2033,7 +2033,7 @@ function settingsBody(section){
       <div class="job-preferences-footer"><span>Valem a partir da próxima busca.</span><button type="submit" class="button primary">${icon('check',16)} Salvar preferências</button></div>
     </form>
   `,'job-preferences-panel')}`;
-  if(section==='sobre')return settingsPanel('Sobre o Kito',`<div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="spec-row"><span>Seus dados</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Neste computador'}</strong></div>`+`<div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div>`,'settings-about');
+  if(section==='sobre')return settingsPanel('Sobre o Kito',`<div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="spec-row"><span>Seus dados</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Neste computador'}</strong></div>`+`<div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div>`+(window.wndWindow?.reportProblem?`<div class="settings-list"><div class="settings-row"><span><strong>Relatar um problema</strong><small>Abre uma página pública no GitHub com a versão preenchida.</small></span><button type="button" class="button outline" data-action="report-problem">${icon('external',16)} Relatar</button></div><div class="settings-row"><span><strong>Registro de erros</strong><small>Arquivo neste computador, para anexar se quiser.</small></span><button type="button" class="button subtle" data-action="show-error-log">Mostrar arquivo</button></div></div>`:''),'settings-about');
   return `${settingsPanel('Aparência',`
     <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong></button>`).join('')}</div>
     <div class="accent-row"><span><strong>Cor de destaque</strong></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>`,'appearance-settings')}
@@ -2153,14 +2153,15 @@ function chooseStatement(){
   input.click();
 }
 function showStatementPreview(p,name){
-  const left=[p.duplicates?`${plural(p.duplicates,'já estava no Kito','já estavam no Kito')}`:'',p.own?`${plural(p.own,'pagamento de fatura ou transferência sua ficou de fora','pagamentos de fatura ou transferências suas ficaram de fora')}`:''].filter(Boolean).join('. ');
+  const left=[p.future?`${plural(p.future,'com data futura ficou de fora','com data futura ficaram de fora')}`:'',p.duplicates?`${plural(p.duplicates,'já estava no Kito','já estavam no Kito')}`:'',p.own?`${plural(p.own,'pagamento de fatura ou transferência sua ficou de fora','pagamentos de fatura ou transferências suas ficaram de fora')}`:''].filter(Boolean).join('. ');
   openDialog('Importar extrato',name,`<div class="statement-preview">
     ${p.fresh?`<p><strong>${plural(p.fresh,'lançamento novo','lançamentos novos')}</strong> de ${fmtDate(p.from)} a ${fmtDate(p.to)}. Entradas ${money(p.incomeCents)}, saídas ${money(p.expenseCents)}.</p>`:'<p><strong>Nada novo para importar.</strong></p>'}
     ${left?`<p class="help-text">${left}.</p>`:''}
+    ${p.similar?`<label class="statement-invert"><input type="checkbox" class="custom-check" data-action="statement-similar" data-name="${escapeHTML(name)}" data-invert="${p.invert}" ${p.skipSimilar?'checked':''}> <span>Pular ${plural(p.similar,'lançamento que parece repetir um que já existe','lançamentos que parecem repetir outros que já existem')} (mesmo dia e valor)</span></label>`:''}
     <div class="list-plain">${p.sample.map(row=>`<div class="list-row"><div class="row-body"><strong>${text(row.description)}</strong><small>${escapeHTML(fmtDate(row.occurred_on))} · ${text(row.category)}</small></div><span class="row-value ${row.type==='income'?'income-value':''}">${row.type==='income'?'+':'−'} ${money(row.amount_cents)}</span></div>`).join('')}</div>
     ${p.fresh>p.sample.length?`<p class="help-text">E mais ${p.fresh-p.sample.length}.</p>`:''}
     <label class="statement-invert"><input type="checkbox" class="custom-check" data-action="statement-invert" data-name="${escapeHTML(name)}" ${p.invert?'checked':''}> <span>Entradas e saídas trocadas (comum em fatura de cartão)</span></label>
-    <div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Cancelar</button>${p.fresh?`<button type="button" class="button primary" data-action="statement-confirm" data-invert="${p.invert}" data-month="${p.to.slice(0,7)}">Importar ${p.fresh}</button>`:''}</div></div>`);
+    <div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Cancelar</button>${p.fresh?`<button type="button" class="button primary" data-action="statement-confirm" data-invert="${p.invert}" data-skip="${p.skipSimilar}" data-month="${p.to.slice(0,7)}">Importar ${p.fresh}</button>`:''}</div></div>`);
 }
 function showStatementDone(result){
   openDialog('Extrato importado','Finanças',`<p>${plural(result.fresh,'lançamento foi gravado','lançamentos foram gravados')}. Confira as categorias e edite o que precisar.</p>
@@ -2685,6 +2686,12 @@ document.addEventListener('click',async event=>{
   });
   if(action==='cloud-passphrase')return openPassphraseGate(state.cloudBackup?.locked||'unlock');
   if(action==='cloud-cancel'){state.cloudBusy=null;state.cloud=await window.wndCloud.cancel();render();return;}
+  if(action==='cloud-delete-account')return withBusy(target,async()=>{
+    if(!await confirmKito('Excluir sua conta do Kito? A conta e a cópia na nuvem são apagadas e não dá para recuperar. Os dados deste computador ficam.'))return;
+    state.cloud=await window.wndCloud.deleteAccount();state.cloudBackup=null;render();toast('Conta excluída.');
+  });
+  if(action==='report-problem')return window.wndWindow?.reportProblem();
+  if(action==='show-error-log')return withBusy(target,async()=>{if(!await window.wndWindow.showErrorLog())toast('Nenhum erro registrado até agora.');});
   if(action==='cloud-signout')return withBusy(target,async()=>{
     if(!await confirmKito('Sair da conta neste computador? Os dados daqui não são apagados.'))return;
     state.cloud=await window.wndCloud.signOut();render();toast('Você saiu da conta.');
@@ -2702,8 +2709,9 @@ document.addEventListener('click',async event=>{
   if(action==='close-dialog')return closeDialog();
   if(action==='import-statement')return chooseStatement();
   if(action==='statement-invert')return withBusy(target,async()=>showStatementPreview(await api('/api/finance/statement',{content:statementContent,invert:target.checked}),target.dataset.name));
+  if(action==='statement-similar')return withBusy(target,async()=>showStatementPreview(await api('/api/finance/statement',{content:statementContent,invert:target.dataset.invert==='true',skipSimilar:target.checked}),target.dataset.name));
   if(action==='statement-confirm')return withBusy(target,async()=>{
-    const result=await api('/api/finance/statement',{content:statementContent,invert:target.dataset.invert==='true',commit:true});
+    const result=await api('/api/finance/statement',{content:statementContent,invert:target.dataset.invert==='true',skipSimilar:target.dataset.skip==='true',commit:true});
     statementContent='';closeDialog();await load();await showFinanceMonth(target.dataset.month);showStatementDone(result);
   });
   if(action==='statement-undo')return withBusy(target,async()=>{

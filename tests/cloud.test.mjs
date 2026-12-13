@@ -61,3 +61,20 @@ test('sair apaga a sessão local mesmo sem internet', async () => {
   assert.deepEqual(await auth.signOut(), { user: null });
   assert.equal(session(), null);
 });
+
+test('excluir a conta só encerra a sessão quando o servidor confirma', async () => {
+  let status = 404;
+  const { auth, calls, session } = setup({
+    respond: url => url.includes('/rpc/delete_my_account') ? json(null, status) : json({ access_token: 'at', refresh_token: 'rt', user }),
+    visit: url => setImmediate(() => fetch(`${url.searchParams.get('redirect_to')}?code=abc`))
+  });
+  await auth.signIn('google');
+  const token = `a.${Buffer.from(JSON.stringify({ exp: 4102444800 })).toString('base64url')}.c`;
+  Object.assign(session(), { access_token: token });
+  await assert.rejects(auth.deleteAccount(), /Nada foi apagado/);
+  assert.ok(session(), 'falha não desconecta');
+  status = 200;
+  assert.deepEqual(await auth.deleteAccount(), { user: null });
+  assert.equal(session(), null);
+  assert.equal(calls.at(-1).headers.Authorization, `Bearer ${token}`);
+});

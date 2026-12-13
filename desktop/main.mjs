@@ -4,6 +4,9 @@ import { dirname, join, resolve } from 'node:path';
 import { release } from 'node:os';
 import { checkLatestRelease } from './update-check.mjs';
 import { showSplash } from './splash.mjs';
+import { execFile } from 'node:child_process';
+import { RUN_KEY, STARTUP_NAMES, staleStartupEntry } from './startup-repair.mjs';
+import { appendError } from './error-log.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const isolatedTestData = process.env.WND_TEST_USER_DATA_DIR
@@ -28,6 +31,14 @@ if (isolatedTestData) {
   app.setPath('userData', userData);
 }
 const hasSingleInstance = app.requestSingleInstanceLock();
+const errorLogFile = () => join(app.getPath('userData'), 'erros.log');
+const logError = (kind, error) => appendError(errorLogFile(), kind, error, app.getPath('home'));
+process.on('uncaughtExceptionMonitor', error => logError('processo', error));
+process.on('unhandledRejection', error => { console.error(error); logError('promessa', error); });
+app.on('render-process-gone', (_event, _contents, details) => logError('janela', `processo encerrado: ${details.reason}`));
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('console-message', event => { if (event.level === 'error') logError('tela', event.message); });
+});
 // Mica (material translúcido do Windows 11) só a partir do build 22621.
 // Em sistemas anteriores, a janela mantém o fundo sólido.
 function micaSupported() {
@@ -109,8 +120,24 @@ function setLoginEnabled(enabled) {
   return loginSettings();
 }
 
+// Só a cópia instalada conserta o início automático: testes, desenvolvimento e o portátil não mexem no registro.
+function repairStartupTarget() {
+  if (!loginSettings().supported || process.env.PORTABLE_EXECUTABLE_FILE || !process.env.LOCALAPPDATA) return;
+  if (startupExecutable.toLowerCase() !== join(process.env.LOCALAPPDATA, 'Programs', 'Kito', 'Kito.exe').toLowerCase()) return;
+  for (const name of STARTUP_NAMES) {
+    execFile('reg', ['query', RUN_KEY, '/v', name], { windowsHide: true }, (error, output) => {
+      const stale = !error && staleStartupEntry(output, startupExecutable);
+      if (!stale) return;
+      if (stale.name !== APP_USER_MODEL_ID) app.setLoginItemSettings({ openAtLogin: false, name: stale.name });
+      app.setLoginItemSettings({ openAtLogin: true, path: startupExecutable, args: ['--hidden'] });
+      updateTrayMenu();
+    });
+  }
+}
+
 function initializeStartup() {
   if (!loginSettings().supported) return;
+  repairStartupTarget();
   const marker = join(app.getPath('userData'), 'startup-configured');
   if (existsSync(marker)) return;
   // Novas instalações respeitam a escolha do usuário. Instalações anteriores
@@ -429,6 +456,18 @@ async function createDesktopWindow() {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return shell.openExternal('https://github.com/wnd-studio/Kito/releases/latest');
   });
+  ipcMain.handle('wnd:report-problem', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    // Só versão e sistema vão preenchidos; o resto a pessoa escreve e revisa antes de publicar.
+    const body = `**O que aconteceu?**\n\n\n**O que você esperava?**\n\n\n---\nKito ${app.getVersion()} · Windows ${release()}\n_Esta página é pública: não escreva senhas, e-mails nem dados do banco._`;
+    return shell.openExternal(`https://github.com/wnd-studio/Kito/issues/new?${new URLSearchParams({ title: 'Problema no Kito', body })}`);
+  });
+  ipcMain.handle('wnd:error-log-show', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    if (!existsSync(errorLogFile())) return false;
+    shell.showItemInFolder(errorLogFile());
+    return true;
+  });
   ipcMain.handle('wnd:startup-status', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return loginSettings();
@@ -504,6 +543,12 @@ async function createDesktopWindow() {
     // Antes de responder: num computador novo, os dados voltam antes da entrevista inicial.
     result.backup = await cloudBackup.sync().catch(error => ({ error: error.message }));
     if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+    return result;
+  });
+  ipcMain.handle('wnd:cloud-delete-account', async event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    const result = await cloudAuth.deleteAccount();
+    writeCloudVault(null);
     return result;
   });
   ipcMain.handle('wnd:cloud-signout', event => {

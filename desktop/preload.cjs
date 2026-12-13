@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('wndWindow', {
     return () => ipcRenderer.removeListener('wnd:window-maximized', listener);
   },
   startupStatus: () => ipcRenderer.invoke('wnd:startup-status'),
+  reportProblem: () => ipcRenderer.invoke('wnd:report-problem'),
+  showErrorLog: () => ipcRenderer.invoke('wnd:error-log-show'),
   checkUpdates: () => ipcRenderer.invoke('wnd:updates-check'),
   openUpdate: () => ipcRenderer.invoke('wnd:updates-open'),
   setStartup: enabled => ipcRenderer.invoke('wnd:startup-set', enabled)
@@ -26,6 +28,7 @@ contextBridge.exposeInMainWorld('wndCloud', {
   status: () => ipcRenderer.invoke('wnd:cloud-status'),
   signIn: provider => ipcRenderer.invoke('wnd:cloud-signin', provider),
   signOut: () => ipcRenderer.invoke('wnd:cloud-signout'),
+  deleteAccount: () => ipcRenderer.invoke('wnd:cloud-delete-account'),
   cancel: () => ipcRenderer.invoke('wnd:cloud-cancel'),
   skip: () => ipcRenderer.invoke('wnd:cloud-skip'),
   backupStatus: () => ipcRenderer.invoke('wnd:cloud-backup-status'),

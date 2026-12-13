@@ -89,3 +89,17 @@ test('fatura de cartão em CSV entra como gasto e dois cafés iguais contam duas
 test('arquivo que não é extrato é recusado', () => {
   assert.throws(() => importStatement({ content: b64('nada aqui', 'utf8') }), /Não encontrei/);
 });
+
+test('data futura fica de fora e o mesmo período em outro formato não duplica', () => {
+  const ano = new Date().getFullYear() + 1;
+  const futuro = importStatement({ content: b64(`Data,Descrição,Valor\n05/01/${ano},Parcela futura,-10.00\n`, 'utf8') });
+  assert.deepEqual([futuro.fresh, futuro.future], [0, 1]);
+  const primeiro = 'Data,Descrição,Valor\n03/02/2025,Padaria Pão,-12.34\n';
+  importStatement({ content: b64(primeiro, 'utf8'), commit: true });
+  const outro = 'Data,Descrição,Valor\n03/02/2025,PADARIA PAO LTDA,-12.34\n03/02/2025,Padaria outra compra,-12.34\n';
+  const pulando = importStatement({ content: b64(outro, 'utf8') });
+  assert.deepEqual([pulando.fresh, pulando.similar], [1, 1], 'só um dos dois iguais já existia');
+  assert.equal(importStatement({ content: b64(outro, 'utf8'), skipSimilar: false }).fresh, 2);
+  const mesmo = importStatement({ content: b64(primeiro, 'utf8') });
+  assert.deepEqual([mesmo.duplicates, mesmo.similar], [1, 0], 'o mesmo arquivo continua sendo reconhecido');
+});

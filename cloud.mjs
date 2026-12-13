@@ -126,5 +126,20 @@ export function createCloudAuth({ readSession, writeSession, openBrowser, fetchI
     return { user: null };
   }
 
-  return { status, signIn, signOut, cancel, accessToken };
+  // Apaga a conta e a cópia no servidor (função de supabase/schema.sql). Os dados locais ficam.
+  async function deleteAccount() {
+    const response = await fetchImpl(`${CLOUD_URL}/rest/v1/rpc/delete_my_account`, {
+      method: 'POST',
+      headers: { apikey: CLOUD_KEY, Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(20000)
+    });
+    if (response.status === 404) throw Error('A exclusão da conta ainda não está disponível. Nada foi apagado.');
+    if (!response.ok) throw Error(`Não foi possível excluir a conta (${response.status}). Nada foi apagado.`);
+    cancel();
+    writeSession(null);
+    return { user: null };
+  }
+
+  return { status, signIn, signOut, cancel, accessToken, deleteAccount };
 }

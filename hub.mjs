@@ -383,13 +383,36 @@ export function importStatement(data) {
   const invert = typeof data.invert === 'boolean' ? data.invert : statement.card && statement.format === 'csv';
   const keys = entryKeys(statement);
   const known = db.prepare('SELECT 1 FROM hub_transactions WHERE source_key=?');
-  let duplicates = 0, own = 0;
+  let duplicates = 0, own = 0, future = 0, similar = 0;
   const fresh = [];
+  // Data local de hoje: parcela ou agendamento ainda não aconteceu.
+  const today = new Date().toLocaleDateString('sv-SE');
+  // Mesmo dia, tipo e valor de um lançamento já gravado (ex.: o mesmo período em OFX e depois em CSV).
+  const skipSimilar = data.skipSimilar !== false;
+  const count = db.prepare('SELECT COUNT(*) AS total FROM hub_transactions WHERE occurred_on=? AND type=? AND amount_cents=?');
+  const sameAs = new Map();
+  const slot = entry => {
+    const cents = invert ? -entry.cents : entry.cents;
+    return [entry.date, cents < 0 ? 'expense' : 'income', Math.abs(cents)];
+  };
+  // Os já importados com a mesma chave ocupam o próprio lugar antes de procurar parecidos.
+  statement.entries.forEach((entry, index) => {
+    const key = slot(entry), id = key.join(':');
+    if (!sameAs.has(id)) sameAs.set(id, count.get(...key).total);
+    if (known.get(keys[index])) sameAs.set(id, sameAs.get(id) - 1);
+  });
   statement.entries.forEach((entry, index) => {
     const cents = invert ? -entry.cents : entry.cents;
     if (isOwnMovement(entry.description, { card: statement.card, cents })) own++;
     else if (known.get(keys[index])) duplicates++;
+    else if (entry.date > today) future++;
     else {
+      const id = slot(entry).join(':');
+      if (sameAs.get(id) > 0) {
+        sameAs.set(id, sameAs.get(id) - 1);
+        similar++;
+        if (skipSimilar) return;
+      }
       const type = cents < 0 ? 'expense' : 'income';
       const description = str(entry.description, 200);
       fresh.push({ description, type, amount_cents: Math.abs(cents), occurred_on: entry.date, key: keys[index],
@@ -398,7 +421,7 @@ export function importStatement(data) {
   });
   const sum = type => fresh.filter(row => row.type === type).reduce((total, row) => total + row.amount_cents, 0);
   const dates = fresh.map(row => row.occurred_on).sort();
-  const summary = { format: statement.format, invert, total: statement.entries.length, fresh: fresh.length, duplicates, own,
+  const summary = { format: statement.format, invert, total: statement.entries.length, fresh: fresh.length, duplicates, own, future, similar, skipSimilar,
     incomeCents: sum('income'), expenseCents: sum('expense'), from: dates[0] || null, to: dates.at(-1) || null,
     sample: fresh.slice(0, 8).map(({ key, ...row }) => row) };
   if (data.commit !== true || !fresh.length) return summary;
