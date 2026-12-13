@@ -1,6 +1,6 @@
 # Kito: o que falta para ser um app de verdade
 
-Feito / Falta / Decisão (depende do dono do projeto). Situação em 13/12/2026, versão 1.3.17.
+Feito / Falta / Decisão (depende do dono do projeto). Situação em 13/12/2026, versão 1.4.0.
 
 ## Feito
 - Correções de primeiro uso (1.3.6).
