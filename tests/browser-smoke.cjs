@@ -488,6 +488,32 @@ async function main() {
     assert.equal(await page.locator('.layout-editor, [data-action="move-overview-card"], [data-action="reset-overview-layout"]').count(), 0,
       'Configurações não têm mais editor de disposição');
     await page.screenshot({path:join(root,'dashboard-settings.png'),fullPage:true,animations:'disabled'});
+    // Configurações: um assunto por vez, e o que fica recolhido continua sendo salvo.
+    const openSection = key => page.locator(`.settings-nav-item[data-value="${key}"]`).click();
+    for (const key of ['conta', 'vagas', 'sobre', 'geral']) {
+      await openSection(key);
+      assert.equal(await page.locator(`.settings-nav-item[data-value="${key}"]`).getAttribute('aria-current'), 'page');
+      const primary = await page.locator('main .button.primary:visible').count();
+      assert.ok(primary <= 1, `Seção ${key} com ${primary} ações principais`);
+    }
+    await openSection('vagas');
+    assert.equal(await page.locator('[name="portfolio_url"]').isVisible(), false, 'Texto da apresentação começa recolhido');
+    await page.locator('.settings-more[data-section="apresentacao"] summary').click();
+    await page.locator('[name="portfolio_url"]').fill('https://example.org/portfolio');
+    await page.locator('.settings-more[data-section="apresentacao"] summary').click();
+    await page.locator('form[data-form="job-preferences"] button[type=submit]').click();
+    await openSection('geral');
+    await openSection('vagas');
+    await page.waitForFunction(() => document.querySelector('[name="portfolio_url"]')?.value === 'https://example.org/portfolio');
+    // Campo obrigatório dentro de parte recolhida: a parte abre e nada é salvo.
+    await page.locator('.settings-more[data-section="ajustes"] summary').click();
+    const score = await page.locator('[name="min_score"]').inputValue();
+    await page.locator('[name="min_score"]').fill('');
+    await page.locator('.settings-more[data-section="ajustes"] summary').click();
+    await page.locator('form[data-form="job-preferences"] button[type=submit]').click();
+    await page.locator('.settings-more[data-section="ajustes"][open]').waitFor();
+    await page.locator('[name="min_score"]').fill(score);
+    await openSection('geral');
     await go(page, 'overview');
     await page.locator('.hoje-money').waitFor();
     await page.screenshot({path:join(root,'dashboard-desktop.png'),fullPage:true,animations:'disabled'});

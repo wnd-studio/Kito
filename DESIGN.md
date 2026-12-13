@@ -8,7 +8,7 @@ Superfície em modo **Operate**: o usuário vem cumprir tarefas. A clareza vence
 
 ## Aparência e cor de destaque
 
-São duas escolhas independentes em **Configurações → Aparência**, gravadas no `localStorage` (`kito.appearance`, `kito.accent`) e aplicadas como `data-theme` e `data-accent` no `<html>`.
+São duas escolhas independentes em **Configurações → Geral**, gravadas no `localStorage` (`kito.appearance`, `kito.accent`) e aplicadas como `data-theme` e `data-accent` no `<html>`.
 
 - **Aparência:** `auto` (padrão, segue `prefers-color-scheme`), `light`, `dark`.
 - **Destaque:** `kito` (padrão, lima da marca), `blue`, `purple`, `orange`, `graphite`.
@@ -47,6 +47,8 @@ Forma: raios `--r-xs 5` · `--r-sm 7` (botões, campos) · `--r-md 10` · `--r-l
 - Conteúdo com largura máxima de 1180 px e margem de 32 px (16 px no celular).
 - Painéis agrupados: fundo `--surface`, raio de 14 px e linhas internas separadas por fios de 0,5 px que começam após o ícone.
 - Abaixo de 1040 px o Hoje empilha as colunas. Abaixo de 740 px a barra lateral vira gaveta, os diálogos viram sheets que sobem da borda inferior e os grids ficam em duas colunas.
+
+Configurações mostra um assunto por vez (Geral, Conta e celular, Vagas, Sobre): lista de seções à esquerda e painéis à direita, como em Ajustes. O que é raro fica recolhido (`.settings-more`); estado vazio que não pede ação não ganha painel.
 
 ## Componentes reutilizáveis (`public/app.js`)
 

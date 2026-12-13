@@ -5,7 +5,7 @@ const main = $('#main-content');
 const dialogBackdrop = $('#dialog-backdrop');
 const state = { view: 'overview', hub: null, banking: null, jobs: [], counts: {}, activity: null, pc: null, jobFilter: 'all', jobSearch: '',
   bankSearch: '', bankDirection: 'all', bankLoadError: false, bankSyncError: null,
-  bankExpanded: { connections: false, movements: false }, bankShowAll: false, financeShowAll: false, mailStatus: null, mailThreads: [], mailThread: null,
+  bankExpanded: { connections: false, movements: false }, settingsSection: 'geral', openDetails: new Set(), bankShowAll: false, financeShowAll: false, mailStatus: null, mailThreads: [], mailThread: null,
   mailSearch: '', mailFilter: 'all', mailDraft: '', mailError: '', mailLoading: false,
   mailConnecting: false, mailCancelling: false, mailNotice: '', mailSelectedId: '', mailThreadLoading: false,
   startup: null, startupError: '', updates: null, updateError: '', updateChecking: false,
@@ -386,8 +386,8 @@ async function load({silent=false,forceRender=false}={}) {
   navPending.hidden=pending===0;
   updateNotificationBadge();
   lastLoadedAt=Date.now();
-  const bankStatus=state.bankLoadError?' · Bancos indisponíveis':state.bankSyncError&&connectedBanks()?' · Falha na sincronização bancária':' · Dados locais';
-  $('#footer-sync').textContent=`${errors.length?'Leitura parcial':'Dados locais consultados'} às ${new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}${bankStatus}`;
+  const bankStatus=state.bankLoadError?' · Bancos indisponíveis':state.bankSyncError&&connectedBanks()?' · Falha na sincronização bancária':'';
+  $('#footer-sync').textContent=`${errors.length?'Leitura parcial':'Atualizado'} às ${new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}${bankStatus}`;
   if(!silent || forceRender || before!==JSON.stringify([state.hub,state.jobs,state.counts,state.activity,state.banking,state.bankLoadError,state.financeCurrent,state.financeOverview,state.financePrevious,state.financeNext])){
     if(silent && editingInProgress()){
       pendingRefreshRender=true;
@@ -954,8 +954,8 @@ const TIPS = [
   { id:'correio', when:()=>state.mailStatus?.configured&&!state.mailStatus.connected, text:'Conecte o Gmail para ver respostas de recrutadores e responder sem sair do Kito.', go:'correio', label:'Conectar Gmail' },
   { id:'banco', when:()=>state.hub.modules.finance!==false&&state.banking&&!(state.banking.items||[]).length, text:'Conecte seu banco em Dinheiro e os gastos entram sozinhos, já separados por categoria.', go:'finance', label:'Abrir Dinheiro' },
   { id:'rotina', when:()=>state.hub.modules.routine!==false&&!state.hub.routines.length, text:'Dê um horário às atividades da rotina e o Kito avisa no Windows na hora certa.', go:'routine', label:'Montar rotina' },
-  { id:'busca-diaria', when:()=>state.hub.automation&&!state.hub.automation.daily_search, text:'Ligue a busca diária de vagas: o Kito procura de manhã e avisa só quando achar algo com a sua cara.', go:'settings', label:'Ligar busca diária' },
-  { id:'celular', when:()=>state.sync&&!state.sync.account, text:'Crie uma conta em Configurações e entre com ela no app do celular para ver as mesmas tarefas e finanças nos dois.', go:'settings', label:'Criar conta' },
+  { id:'busca-diaria', when:()=>state.hub.automation&&!state.hub.automation.daily_search, text:'Ligue a busca diária de vagas: o Kito procura de manhã e avisa só quando achar algo com a sua cara.', go:'settings-vagas', label:'Ligar busca diária' },
+  { id:'celular', when:()=>state.sync&&!state.sync.account, text:'Crie uma conta em Configurações e entre com ela no app do celular para ver as mesmas tarefas e finanças nos dois.', go:'settings-conta', label:'Criar conta' },
   { id:'bandeja', text:'Fechar a janela não encerra o Kito: ele continua na bandeja do Windows para lembrar da rotina e avisar de vagas novas.' },
   { id:'pergunta', when:()=>state.hub.modules.finance!==false, text:'Em Dinheiro, use "Pergunte ao Kito" para saber, por exemplo, onde você gastou mais neste mês.', go:'finance', label:'Perguntar' },
   { id:'vagas', text:'Nenhuma candidatura sai sem a sua aprovação. Abra a vaga, confira o anúncio e só então aprove.' }
@@ -1075,7 +1075,7 @@ function funnelPanel(){
 function jobsView(){
   const filters=[['all','Todas'],['pending_review','Para revisar'],['internship','Estágios'],['approved','Aprovadas'],['submitting','Processando'],['needs_action','Ação necessária'],['failed','Falhas'],['submitted','Enviadas'],['rejected','Rejeitadas']];
   const filtered=filteredJobs();
-  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Preferências','go-settings','settings','button outline')}${button('Histórico de buscas','history','clock','button outline')}</div>`)}${autoSearchNote()}${funnelPanel()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><label class="sort-select"><span>Ordenar</span><select id="job-sort" aria-label="Ordenar vagas">${JOB_SORTS.map(([key,label])=>`<option value="${key}" ${jobSort()===key?'selected':''}>${label}</option>`).join('')}</select></label><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:key!=='all'&&state.jobs.some(j=>jobMatchesFilter(j,key))?` <span class="filter-n">${state.jobs.filter(j=>jobMatchesFilter(j,key)).length}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
+  return `${pageHeading('Vagas & propostas','Analise oportunidades e acompanhe cada candidatura.',`<div class="job-heading-actions">${button('Buscar vagas','search-new-jobs','search')}${button('Adicionar vaga','add-job','plus','button outline')}${button('Histórico','history','clock','button outline')}</div>`)}${autoSearchNote()}${funnelPanel()}<div class="work-topline"><div class="searchbox">${icon('search',18)}<input id="job-search" placeholder="Buscar por empresa ou cargo" aria-label="Buscar oportunidades" value="${escapeHTML(state.jobSearch)}"></div><label class="sort-select"><span>Ordenar</span><select id="job-sort" aria-label="Ordenar vagas">${JOB_SORTS.map(([key,label])=>`<option value="${key}" ${jobSort()===key?'selected':''}>${label}</option>`).join('')}</select></label><span class="count-note" role="status" aria-live="polite">${plural(filtered.length,'oportunidade','oportunidades')}</span></div><div class="filter-bar" role="group" aria-label="Filtrar vagas">${filters.filter(([key])=>key==='all'||key==='pending_review'||key===state.jobFilter||state.jobs.some(j=>jobMatchesFilter(j,key))).map(([key,label])=>`<button class="filter ${state.jobFilter===key?'selected':''}" aria-pressed="${state.jobFilter===key}" data-action="job-filter" data-filter="${key}">${label}${key==='pending_review'&&state.counts.pending_review?` <span>${state.counts.pending_review}</span>`:key!=='all'&&state.jobs.some(j=>jobMatchesFilter(j,key))?` <span class="filter-n">${state.jobs.filter(j=>jobMatchesFilter(j,key)).length}</span>`:''}</button>`).join('')}</div><section class="panel job-table"><div class="table-heading"><span>OPORTUNIDADE</span><span>STATUS</span><span></span></div>${jobResultsMarkup(filtered)}</section>`;
 }
 
 const mailDate = value => {
@@ -1294,7 +1294,9 @@ async function connectMail() {
     }
   }
 }
-document.addEventListener('toggle',event=>{if(event.target.matches?.('.bank-advanced'))state.bankAdvanced=event.target.open;else if(event.target.matches?.('.mail-advanced'))state.mailAdvanced=event.target.open;},true);
+document.addEventListener('toggle',event=>{if(event.target.matches?.('.bank-advanced'))state.bankAdvanced=event.target.open;else if(event.target.matches?.('.mail-advanced'))state.mailAdvanced=event.target.open;else if(event.target.matches?.('.settings-more'))state.openDetails[event.target.open?'add':'delete'](event.target.dataset.section);},true);
+// Campo inválido dentro de uma parte recolhida abre a parte, para o aviso aparecer.
+document.addEventListener('invalid',event=>{const fold=event.target.closest?.('details.settings-more');if(fold)fold.open=true;},true);
 async function cancelMailConnect() {
   if (!state.mailConnecting || state.mailCancelling) return;
   const attemptId = ++mailAuthAttemptId;
@@ -1407,7 +1409,7 @@ function tasksView(){
     ['Hoje',open.filter(t=>t.due_date && t.due_date.slice(0,10)===today)],
     ['Próximas',open.filter(t=>!t.due_date || t.due_date.slice(0,10)>today)],
     ['Concluídas',tasks.filter(t=>t.done)]
-  ].filter(([,items,kind])=>kind!=='overdue'||items.length);
+  ].filter(([title,items,kind])=>items.length||(kind!=='overdue'&&title!=='Concluídas'));
   const quick=`<form data-form="task-quick" class="task-quick" autocomplete="off"><span class="task-quick-icon">${icon('plus',17)}</span><input name="title" id="task-quick-input" maxlength="200" required placeholder="Nova tarefa… (termine com &quot;hoje&quot; ou &quot;amanhã&quot; para dar um prazo)" aria-label="Adicionar tarefa rápida"><button type="submit" class="button outline">Adicionar</button></form>`;
   return `${pageHeading('Tarefas','Seu ritmo, suas prioridades.',button('Nova tarefa','add-task'))}${quick}
     <div class="list-summary"><span><strong>${open.length}</strong> em aberto</span><span><strong>${tasks.length-open.length}</strong> concluídas</span></div>
@@ -1535,7 +1537,7 @@ function financeMovementRow(m){
   const actions=m.kind==='manual'
     ?`<button type="button" class="quiet-icon" data-action="edit-transaction" data-id="${m.id}" aria-label="Editar ${escapeHTML(m.description)}" title="Editar">${icon('note',16)}</button><button type="button" class="quiet-icon" data-action="delete-transaction" data-id="${m.id}" aria-label="Excluir lançamento ${escapeHTML(m.description)}" title="Excluir">${icon('trash',16)}</button>`
     :`<button type="button" class="quiet-icon" data-action="edit-bank-category" data-id="${escapeHTML(m.id)}" aria-label="Alterar categoria de ${escapeHTML(m.description)}" title="Corrigir categoria">${icon('settings',16)}</button>`;
-  return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):' · Manual'}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
+  return `<div class="list-row finance-movement">${tile}<div class="row-body"><strong>${text(m.description)}</strong><small>${text(m.category)}${m.original&&m.original!==m.category&&m.original!=='Geral'?` · ${text(m.original)}`:''} · ${escapeHTML(fmtDate(m.date))}${m.refund?' · Estorno':''}${m.kind==='bank'?(m.account?` · ${text(m.account)}`:' · Banco'):''}</small></div><span class="row-value transaction-value ${m.type}">${sign} ${value}</span><span class="row-actions">${actions}</span></div>`;
 }
 // Assistente: o histórico fica só na memória da janela e some ao fechar o Kito.
 // Sugestões que mudam com os números do mês: o que sobrou, a maior categoria, orçamento estourado, contas a vencer.
@@ -1587,7 +1589,7 @@ function assistantMarkup(){
 let assistantActor=null;
 function mountAssistantActor(){
   if(!window.kitoActor)return;
-  assistantActor=assistantActor||window.kitoActor.create({size:92,label:'Kito, o assistente'});
+  assistantActor=assistantActor||window.kitoActor.create({size:64,label:'Kito, o assistente'});
   assistantActor.mount($('.assistant-stage'));
 }
 const scrollAssistantLog=()=>{const log=$('.assistant-log');if(log)log.scrollTop=log.scrollHeight;};
@@ -1685,7 +1687,7 @@ function financeView(){
     <div class="finance-flow-list">
       <div class="finance-flow-row">${iconTile('income','green',{round:true})}<div class="row-body"><span>Entrou</span><strong class="income-value">${displayMoney(t.incomeCents)}</strong></div>${trendChip(incomeTrend)}</div>
       <div class="finance-flow-row">${iconTile('expense','orange',{round:true})}<div class="row-body"><span>Saiu</span><strong>${displayMoney(t.expenseCents)}</strong></div>${trendChip(expenseTrend)}</div>
-      <div class="finance-flow-row">${iconTile('receipt','red',{round:true})}<div class="row-body"><span>Ainda a pagar</span><strong>${displayMoney(upcoming.totalCents)}</strong></div><small>${upcoming.recurringDueCents?`inclui ${displayMoney(upcoming.recurringDueCents)} previstos`:'contas cadastradas'}</small></div>
+      <div class="finance-flow-row">${iconTile('receipt','red',{round:true})}<div class="row-body"><span>Ainda a pagar</span><strong>${displayMoney(upcoming.totalCents)}</strong></div>${upcoming.recurringDueCents?`<small>inclui ${displayMoney(upcoming.recurringDueCents)} previstos</small>`:''}</div>
     </div>
   </section>`;
   const averages=ov.averages||{};
@@ -1715,7 +1717,7 @@ function financeView(){
   </section>`;
   const top=ov.topDestinations||[];
   const biggest=`<section class="panel finance-top">${cardHeading('Maiores gastos')}
-    ${top.length?`<ol class="list-plain finance-rank">${top.map((d,i)=>`<li class="list-row"><span class="rank-number">${i+1}</span>${finTile({name:d.category,icon:d.icon,tone:d.tone},{size:'sm',round:true})}<div class="row-body"><strong>${escapeHTML(d.name)}</strong><small>${escapeHTML(d.category)} · ${d.count} ${d.count===1?'vez':'vezes'} · ${d.source==='bank'?'Banco':'Manual'}</small></div><span class="row-value">${displayMoney(d.amountCents)}</span></li>`).join('')}</ol>`:'<p class="finance-empty-line">Os maiores gastos do mês aparecem aqui.</p>'}
+    ${top.length?`<ol class="list-plain finance-rank">${top.map((d,i)=>`<li class="list-row"><span class="rank-number">${i+1}</span>${finTile({name:d.category,icon:d.icon,tone:d.tone},{size:'sm',round:true})}<div class="row-body"><strong>${escapeHTML(d.name)}</strong><small>${escapeHTML(d.category)} · ${d.count} ${d.count===1?'vez':'vezes'}${d.source==='bank'?' · Banco':''}</small></div><span class="row-value">${displayMoney(d.amountCents)}</span></li>`).join('')}</ol>`:'<p class="finance-empty-line">Os maiores gastos do mês aparecem aqui.</p>'}
   </section>`;
   const budgets=ov.budgets||[];
   const budgetTone={ok:'green',warning:'orange',over:'red'};
@@ -1802,21 +1804,22 @@ function financeView(){
       </article>`).join('')}</div>`:''}
       ${bankMovements}`}
   </section>`;
-  return `${heading}${toolbar}${alerts.join('')}${summary}${assistantMarkup()}
+  return `${heading}${toolbar}${alerts.join('')}${summary}
     <div class="finance-grid">
       <div class="finance-col">${where}${budgetsMarkup}</div>
       <div class="finance-col">${trendPanel}${from}${biggest}</div>
     </div>
-    <div class="finance-grid">
+    ${recurring.length?`<div class="finance-grid">
       <div class="finance-col">${billsMarkup}</div>
       <div class="finance-col">${recurringMarkup}</div>
-    </div>
+    </div>`:`<div class="finance-col finance-wide">${billsMarkup}</div>`}
+    ${assistantMarkup()}
     ${movementsMarkup}
     ${banksSection}`;
 }
 const formatBytes = v=>`${(Number(v||0)/1024**3).toLocaleString('pt-BR',{maximumFractionDigits:1})} GB`;
 const uptime = s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${h}h ${m}min`;};
-function pcView(){const p=state.pc;if(!p)return `${pageHeading('Meu PC','Lendo as informações do Windows…')}<div class="list-skeleton" role="status" aria-label="Carregando"><i class="skel"></i><i class="skel"></i><i class="skel"></i></div>`;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
+function pcView(){const p=state.pc;if(!p)return `${pageHeading('Meu PC','Lendo as informações do Windows…')}<div class="list-skeleton" role="status" aria-label="Carregando"><i class="skel"></i><i class="skel"></i><i class="skel"></i></div>`;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section>`;}
 function shortcutsView(){const links=state.hub.shortcuts;return `${pageHeading('Atalhos','Seus links mais usados, reunidos num só lugar.',button('Adicionar atalho','add-shortcut'))}<div class="shortcut-grid">${links.length?links.map(s=>`<article class="shortcut-card"><div class="shortcut-symbol">${icon('link',24)}</div><div><h2>${text(s.label)}</h2><p>${text(new URL(s.url).hostname)}</p></div><div class="shortcut-actions"><a href="${escapeHTML(s.url)}" class="button outline" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',15)}</a><button class="quiet-icon" data-action="delete-shortcut" data-id="${s.id}" aria-label="Excluir atalho ${escapeHTML(s.label)}">${icon('trash',17)}</button></div></article>`).join(''):`<div class="panel">${empty('Nenhum atalho ainda','Adicione os sites e ferramentas que usa com frequência.','add-shortcut','Criar atalho')}</div>`}</div>`;}
 const PROVIDER_NAMES={google:'Google',github:'GitHub'};
 const BRAND_ICONS={
@@ -1878,7 +1881,7 @@ function openPassphraseGate(mode,after){
       state.cloudBackup=await window.wndCloud.backupPassphrase(passphrase);
       if(state.cloudBackup.restored)return reloadRestored();
       close();render();
-      toast(state.cloudBackup.error||(state.cloudBackup.conflict?'Escolha a cópia em Configurações.':'Sua cópia está protegida.'),state.cloudBackup.error?'error':'success');
+      toast(state.cloudBackup.error||(state.cloudBackup.conflict?'Escolha a cópia em Configurações, em Conta e celular.':'Sua cópia está protegida.'),state.cloudBackup.error?'error':'success');
     }catch(reason){submit.disabled=false;fail(cloudMessage(reason));}
   });
   document.body.appendChild(gate);
@@ -1944,86 +1947,93 @@ async function afterSignIn(result){
   // Sempre relê: a cópia pode ter voltado no ciclo automático, antes desta resposta.
   await load({forceRender:true});
   if(result.backup?.restored)return reloadRestored();
-  else if(!result.backup?.locked)toast(result.backup?.conflict?'Você entrou. Escolha a cópia em Configurações.':'Você entrou na sua conta.');
+  else if(!result.backup?.locked)toast(result.backup?.conflict?'Você entrou. Escolha a cópia em Conta e celular.':'Você entrou na sua conta.');
 }
 function cloudPanel(){
   if(!window.wndCloud)return '<p class="panel-description">O login com Google ou GitHub funciona no aplicativo para Windows.</p>';
   const user=state.cloud?.user;
   if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div>${backupRow()}</div>`;
   if(state.cloudBusy)return `<div class="settings-list"><div class="settings-row"><span><strong>Termine o login no navegador</strong><small>Abrimos a página do ${escapeHTML(PROVIDER_NAMES[state.cloudBusy])}. Depois volte para o Kito.</small></span><button type="button" class="button subtle" data-action="cloud-cancel">Cancelar</button></div></div>`;
-  return `<p class="panel-description">Entre para guardar os seus dados na conta, com finanças, bancos, currículos e chaves, e não configurar de novo em outro computador.</p>
+  return `<p class="panel-description">Guarda tudo cifrado na sua conta, para recuperar em outro computador.</p>
     <div class="settings-list"><div class="settings-row"><span><strong>Entrar no Kito</strong><small>Abre o seu navegador. O Kito não vê a sua senha.</small></span><span class="cloud-buttons">${providerButtons()}</span></div></div>`;
 }
 function syncPanel(){
   const sync=state.sync||{};
-  if(!sync.account)return `<p class="panel-description">Crie uma conta para ver no celular as mesmas tarefas, rotina, finanças, espaços e atalhos do Kito. O celular entra com este e-mail e senha e troca os dados com este computador pela sua rede Wi-Fi.</p>
-    <div class="settings-list"><div class="settings-row"><span><strong>Criar conta do Kito</strong><small>E-mail e senha ficam só neste computador.</small></span><button type="button" class="button primary" data-action="add-sync-account">Criar conta</button></div></div>`;
+  if(!sync.account)return `<p class="panel-description">Uma conta local, separada da cópia acima, para o celular trocar dados com este computador.</p>
+    <div class="settings-list"><div class="settings-row"><span><strong>Criar conta do Kito</strong><small>E-mail e senha ficam só neste computador.</small></span><button type="button" class="button outline" data-action="add-sync-account">Criar conta</button></div></div>`;
   const addresses=(sync.addresses||[]).map(ip=>`${ip}:${sync.port}`);
   const n=sync.account.devices;
   return `<p class="panel-description">Conta ativa: <strong>${escapeHTML(sync.account.email)}</strong>. ${n} celular${n===1?'':'es'} conectado${n===1?'':'s'}.</p>
     <div class="settings-list"><div class="settings-row"><span><strong>Endereço para o celular</strong><small>${sync.listening?(addresses.length?`No app do celular, informe: <b>${escapeHTML(addresses.join(' ou '))}</b>. O celular e o computador precisam estar no mesmo Wi-Fi e o Kito aberto.`:'Conecte este computador a uma rede.'):'A sincronização não conseguiu abrir. Reinicie o Kito e permita o acesso na rede privada do Windows.'}</small></span></div>
     <div class="settings-row"><span><strong>Trocar senha ou remover conta</strong><small>Trocar a senha desconecta todos os celulares.</small></span><span><button type="button" class="button outline" data-action="add-sync-account">Trocar senha</button> <button type="button" class="button subtle" data-action="remove-sync-account">Remover conta</button></span></div></div>`;
 }
-function settingsView(){
+const SETTINGS_SECTIONS=[['geral','Geral','settings','gray'],['conta','Conta e celular','cloud','blue'],['vagas','Vagas','briefcase','indigo'],['sobre','Sobre','sparkle','gray']];
+const settingsPanel=(title,body,extra='')=>`<section class="panel settings-panel ${extra}">${cardHeading(title)}${body}</section>`;
+function settingsBody(section){
   const modules=state.hub.modules;
   const startup=state.startup;
   const startupSupported=Boolean(startup?.supported);
   const prefs=state.hub.job_preferences;
   const automation=state.hub.automation||{daily_search:true,search_time:'07:00',routine_reminders:true};
-  return `${pageHeading('Configurações','Ajuste o Kito ao seu jeito de trabalhar.')}
-  <section class="panel settings-panel appearance-settings">${cardHeading('Aparência')}
-    <p class="panel-description">A escolha fica salva neste computador.</p>
-    <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong><small>${theme.detail}</small></button>`).join('')}</div>
-    <div class="accent-row"><span><strong>Cor de destaque</strong><small>Usada em botões, seleção e progresso.</small></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>
-  </section>
-  <section class="panel settings-panel cloud-panel">${cardHeading('Sua conta')}
-    ${cloudPanel()}
-  </section>
-  <section class="panel settings-panel sync-panel">${cardHeading('Celular pela rede Wi-Fi')}
-    ${syncPanel()}
-  </section>
-  <section class="panel settings-panel automation-panel">${cardHeading('Automação em segundo plano')}
-    <p class="panel-description">Funciona com o Kito aberto ou na bandeja. Se o computador estiver desligado no horário, a busca acontece assim que o Kito abrir.</p>
-    <div class="settings-list">
+  if(section==='conta')return `${settingsPanel('Cópia na sua conta',cloudPanel(),'cloud-panel')}${settingsPanel('Celular na mesma rede Wi-Fi',syncPanel(),'sync-panel')}`;
+  if(section==='vagas')return `${settingsPanel('Busca automática',`<div class="settings-list">
       <label class="settings-row"><span><strong>Buscar vagas todo dia</strong><small>${escapeHTML(automation.daily_search?lastSearchText(automation.last_search)||'A primeira busca acontece no próximo horário.':'Desligado. Use o botão Buscar vagas quando quiser.')}</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="daily_search" ${automation.daily_search?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
-      <label class="settings-row settings-row-nested" ${automation.daily_search?'':'hidden'}><span><strong>Horário da busca</strong><small>Você recebe um aviso no Windows com as vagas novas.</small></span><input type="time" class="settings-time" data-action="automation-time" value="${escapeHTML(automation.search_time)}" required></label>
-      <label class="settings-row"><span><strong>Lembretes da rotina</strong><small>Aviso no Windows na hora de cada atividade com horário, se ainda não estiver marcada.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="routine_reminders" ${automation.routine_reminders?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
-      <label class="settings-row"><span><strong>Lembrete de cobrança</strong><small>Aviso no Windows quando uma candidatura passa 7 dias sem resposta.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="follow_up_reminders" ${automation.follow_up_reminders!==false?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
-      <label class="settings-row"><span><strong>Iniciar com o Windows</strong><small>${startupSupported?'Recomendado: mantém a busca e os lembretes funcionando sem abrir a janela.':'Disponível na versão instalada do aplicativo para Windows.'}</small></span><input type="checkbox" class="switch-input" data-action="toggle-startup" ${startup?.enabled?'checked':''} ${startupSupported?'':'disabled'}><span class="switch-ui" aria-hidden="true"></span></label>
+      <label class="settings-row settings-row-nested" ${automation.daily_search?'':'hidden'}><span><strong>Horário da busca</strong></span><input type="time" class="settings-time" data-action="automation-time" value="${escapeHTML(automation.search_time)}" required></label>
+      <label class="settings-row"><span><strong>Lembrete de cobrança</strong><small>Aviso após 7 dias sem resposta.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="follow_up_reminders" ${automation.follow_up_reminders!==false?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
     </div>
-    <p class="panel-description automation-footnote">Com o Gmail conectado, as candidaturas que você aprovar são enviadas por e-mail e as respostas dos recrutadores são verificadas sozinhas. Nenhuma candidatura é enviada sem sua aprovação.</p>
-    ${state.startupError?`<p class="panel-description" role="alert">${text(state.startupError)}</p>`:''}
-  </section>
-  <section class="panel settings-panel job-preferences-panel">
-    ${cardHeading('Preferências de vagas')}
-    <p class="panel-description">Personalize a triagem de novas oportunidades importadas. Alterar estes critérios não remove vagas existentes.</p>
+    <p class="panel-description automation-footnote">${state.mailStatus?.connected?'Candidaturas aprovadas saem pelo Gmail e as respostas são verificadas sozinhas. ':''}Nenhuma candidatura é enviada sem sua aprovação.</p>`,'automation-panel')}
+  ${settingsPanel('O que procurar',`
     <form data-form="job-preferences" class="job-preferences-form">
       <div class="job-preferences-grid">
         <label class="form-field"><span>Áreas e palavras-chave</span><textarea name="keywords" rows="2" maxlength="750" placeholder="Ex.: design, desenvolvimento, marketing">${escapeHTML(prefs.keywords)}</textarea><small>Separe os termos por vírgula; o primeiro é sua área principal. Deixe vazio para considerar qualquer área.</small></label>
         <label class="form-field"><span>Termos a evitar</span><textarea name="excluded_terms" rows="2" maxlength="750" placeholder="Ex.: vendas, atendimento">${escapeHTML(prefs.excluded_terms)}</textarea><small>Vagas com esses termos serão ignoradas.</small></label>
         <label class="form-field"><span>Cidades ou regiões aceitas</span><input type="text" name="localities" maxlength="750" value="${escapeHTML(prefs.localities)}" placeholder="Ex.: Recife, Pernambuco"><small>Deixe vazio para aceitar oportunidades de qualquer região.</small></label>
-        <label class="form-field"><span>Pontuação mínima</span><input type="number" name="min_score" min="0" max="100" step="1" required value="${prefs.min_score}"><small>Entre 0 e 100. Um valor menor permite mais resultados.</small></label>
       </div>
       <div class="job-preferences-toggles">
         <label><input type="checkbox" name="remote_only" ${prefs.remote_only?'checked':''}><span>Somente vagas remotas</span></label>
         <label><input type="checkbox" name="exclude_senior" ${prefs.exclude_senior?'checked':''}><span>Ignorar cargos seniores e de liderança</span></label>
         <label><input type="checkbox" name="exclude_unpaid" ${prefs.exclude_unpaid?'checked':''}><span>Ignorar oportunidades sem remuneração</span></label>
       </div>
+<details class="settings-more" data-section="fontes" ${state.openDetails.has('fontes')?'open':''}><summary>Onde buscar</summary><div class="settings-more-body">
       <fieldset class="job-sources-field"><legend>Onde buscar</legend><p>O Kito abre cada anúncio para confirmar que a vaga existe antes de salvar.</p>
         <div class="job-source-options">${JOB_SOURCES.map(([id,label,detail])=>`<label class="job-source-option"><input type="checkbox" name="source_${id}" ${(Array.isArray(prefs.sources)?prefs.sources:JOB_SOURCES.map(s=>s[0])).includes(id)?'checked':''}><span><strong>${label}</strong><small>${detail}</small></span></label>`).join('')}</div>
       </fieldset>
+      </div></details>
+<details class="settings-more" data-section="apresentacao" ${state.openDetails.has('apresentacao')?'open':''}><summary>Texto da apresentação</summary><div class="settings-more-body">
       <div class="job-preferences-grid">
-        <label class="form-field"><span>Regiões aceitas em vagas remotas</span><input type="text" name="remote_eligibility" maxlength="750" value="${escapeHTML(prefs.remote_eligibility??DEFAULT_REMOTE_ELIGIBILITY)}"><small>Termos que o anúncio precisa citar para aceitar candidatos de onde você está.</small></label>
-        <label class="form-field"><span>Link do portfólio (opcional)</span><input type="url" name="portfolio_url" maxlength="300" value="${escapeHTML(prefs.portfolio_url||'')}" placeholder="https://"><small>Entra na apresentação gerada para cada vaga.</small></label>
         <label class="form-field job-preferences-wide"><span>Resumo do seu perfil (opcional)</span><textarea name="profile_summary" rows="3" maxlength="1200" placeholder="Ex.: Sou designer com 3 anos de experiência em motion e edição de vídeo.">${escapeHTML(prefs.profile_summary||'')}</textarea><small>Usado no texto de apresentação. Revise antes de aprovar cada candidatura.</small></label>
         <label class="form-field job-preferences-wide"><span>Resumo em inglês (opcional)</span><textarea name="profile_summary_en" rows="3" maxlength="1200" placeholder="Ex.: I'm a motion designer with 3 years of experience creating videos for social media.">${escapeHTML(prefs.profile_summary_en||'')}</textarea><small>Vagas anunciadas em inglês recebem a apresentação em inglês com este resumo. Sem ele, o texto traz um lembrete para você completar.</small></label>
+        <label class="form-field"><span>Link do portfólio (opcional)</span><input type="url" name="portfolio_url" maxlength="300" value="${escapeHTML(prefs.portfolio_url||'')}" placeholder="https://"><small>Entra na apresentação gerada para cada vaga.</small></label>
       </div>
-      <div class="job-preferences-footer"><span>Os critérios são aplicados na próxima importação.</span><button type="submit" class="button primary">${icon('check',16)} Salvar preferências</button></div>
+      </div></details>
+<details class="settings-more" data-section="ajustes" ${state.openDetails.has('ajustes')?'open':''}><summary>Ajustes finos</summary><div class="settings-more-body">
+      <div class="job-preferences-grid">
+        <label class="form-field"><span>Pontuação mínima</span><input type="number" name="min_score" min="0" max="100" step="1" required value="${prefs.min_score}"><small>Entre 0 e 100. Um valor menor permite mais resultados.</small></label>
+        <label class="form-field"><span>Regiões aceitas em vagas remotas</span><input type="text" name="remote_eligibility" maxlength="750" value="${escapeHTML(prefs.remote_eligibility??DEFAULT_REMOTE_ELIGIBILITY)}"><small>Termos que o anúncio precisa citar para aceitar candidatos de onde você está.</small></label>
+      </div>
+      </div></details>
+      <div class="job-preferences-footer"><span>Valem a partir da próxima busca.</span><button type="submit" class="button primary">${icon('check',16)} Salvar preferências</button></div>
     </form>
-  </section>
-  <section class="panel settings-panel">${cardHeading('Módulos do Kito')}<p class="panel-description">Ative ou oculte os módulos do menu. Seus dados são preservados.</p><div class="settings-list">${Object.entries(moduleLabels).map(([key,label])=>`<label class="settings-row"><span><strong>${label}</strong><small>${({health:'Medidas, refeições e sono',tasks:'Listas e prioridades',routine:'Hábitos e atividades diárias',finance:'Entradas, despesas e saldo mensal',pc:'Informações do computador',shortcuts:'Links frequentes'})[key]}</small></span><input type="checkbox" class="switch-input" data-action="toggle-module" data-module-name="${key}" ${modules[key]?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>`).join('')}</div></section>
-  <section class="panel settings-panel">${cardHeading('Entrevista inicial')}<p class="panel-description">Responda de novo às perguntas do primeiro uso para atualizar suas áreas, cidade, rotina e horários. Atividades que já existem não são duplicadas.</p><button type="button" class="button outline" data-action="restart-onboarding">${icon('refresh',16)} Refazer a entrevista</button></section>
-  <section class="panel settings-panel settings-about">${cardHeading('Sobre o Kito')}<div class="spec-row"><span>Armazenamento</span><strong>SQLite · local</strong></div><div class="spec-row"><span>Privacidade</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Seus dados ficam neste computador'}</strong></div><div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div></section>`;
+  `,'job-preferences-panel')}`;
+  if(section==='sobre')return settingsPanel('Sobre o Kito',`<div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="spec-row"><span>Seus dados</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Neste computador'}</strong></div>`+`<div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div>`,'settings-about');
+  return `${settingsPanel('Aparência',`
+    <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong></button>`).join('')}</div>
+    <div class="accent-row"><span><strong>Cor de destaque</strong></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>`,'appearance-settings')}
+  ${settingsPanel('Windows e avisos',`<div class="settings-list">
+      <label class="settings-row"><span><strong>Iniciar com o Windows</strong><small>${startupSupported?'Mantém a busca e os avisos funcionando sem abrir a janela.':'Disponível no aplicativo instalado.'}</small></span><input type="checkbox" class="switch-input" data-action="toggle-startup" ${startup?.enabled?'checked':''} ${startupSupported?'':'disabled'}><span class="switch-ui" aria-hidden="true"></span></label>
+      <label class="settings-row"><span><strong>Lembretes da rotina</strong><small>Na hora de cada atividade ainda não marcada.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="routine_reminders" ${automation.routine_reminders?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
+    </div>${state.startupError?`<p class="panel-description" role="alert">${text(state.startupError)}</p>`:''}`)}
+  ${settingsPanel('Módulos no menu',`<div class="settings-list">${Object.entries(moduleLabels).map(([key,label])=>`<label class="settings-row"><span><strong>${label}</strong></span><input type="checkbox" class="switch-input" data-action="toggle-module" data-module-name="${key}" ${modules[key]?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>`).join('')}</div>`)}
+  ${settingsPanel('Entrevista inicial',`<div class="settings-list"><div class="settings-row"><span><strong>Responder de novo</strong><small>Atualiza áreas, cidade e rotina sem duplicar.</small></span><button type="button" class="button outline" data-action="restart-onboarding">${icon('refresh',16)} Refazer a entrevista</button></div></div>`)}`;
+}
+function settingsView(){
+  const current=state.settingsSection;
+  const pendingAccount=Boolean(state.cloud?.user&&(state.cloudBackup?.conflict||state.cloudBackup?.locked));
+  return `${pageHeading('Configurações','Escolha um assunto.')}
+  <div class="settings-layout">
+    <nav class="settings-nav" aria-label="Seções das configurações">${SETTINGS_SECTIONS.map(([key,label,glyph,tone])=>`<button type="button" class="settings-nav-item ${current===key?'is-active':''}" data-action="settings-section" data-value="${key}" ${current===key?'aria-current="page"':''}>${iconTile(glyph,tone,{size:'sm'})}<span>${label}</span>${key==='conta'&&pendingAccount?'<span class="settings-nav-dot" role="img" aria-label="Precisa da sua atenção"></span>':''}</button>`).join('')}</nav>
+    <div class="settings-content">${settingsBody(current)}</div>
+  </div>`;
 }
 
 function spacesView(){
@@ -2398,7 +2408,7 @@ function searchResultDialog(result,title='Resultado da busca'){
       return `<div class="list-row">${iconTile(s.error?'close':s.skipped?'clock':'check',tone,{round:true,size:'sm'})}<div class="row-body"><strong>${escapeHTML(s.name)}</strong><small>${escapeHTML(status)}</small></div></div>`;
     }).join('')}</div></details>
     ${result.added||result.diagnostics?.reasons?.length?'':'<p class="bank-dialog-help">Nenhuma vaga nova dentro do seu perfil. Ajuste as palavras-chave ou a pontuação mínima em Preferências para ampliar a busca.</p>'}
-    <div class="form-actions">${button('Preferências','go-settings','settings','button outline')}${result.added?button('Revisar vagas novas','go-vagas','check','button primary'):'<button type="button" class="button primary" data-action="close-dialog">Fechar</button>'}</div>
+    <div class="form-actions">${button('Preferências','go-settings-vagas','settings','button outline')}${result.added?button('Revisar vagas novas','go-vagas','check','button primary'):'<button type="button" class="button primary" data-action="close-dialog">Fechar</button>'}</div>
   </div>`);
 }
 function historyDialog(){const h=state.activity||{runs:[],events:[]};openDialog('Histórico de buscas','EXECUÇÕES',`<div class="history-block"><h3>Execuções recentes</h3>${h.runs.length?h.runs.map(r=>{const details=parseRunDetails(r);const kind=details?.trigger==='auto'?' · automática':'';const inner=`<span>${fmtTime(r.started_at)}</span><strong>${r.status==='completed'?'Concluída':r.status==='running'?'Em andamento':'Falhou'}${kind}</strong><small>${r.added} novas · ${r.found} encontradas</small>`;return details?`<button type="button" class="history-row is-clickable" data-action="run-details" data-id="${r.id}" aria-label="Ver detalhes da busca de ${fmtTime(r.started_at)}">${inner}${icon('chevron',14)}</button>`:`<div class="history-row">${inner}</div>`;}).join(''):'<p class="empty-small">Nenhuma execução registrada neste banco de dados.</p>'}</div><div class="history-block"><h3>Atividade das vagas</h3>${h.events.length?h.events.slice(0,12).map(r=>`<div class="history-row"><span>${fmtTime(r.created_at)}</span><strong>${text(r.type)}</strong><small>${text(r.detail)}</small></div>`).join(''):'<p class="empty-small">Sem atividades registradas.</p>'}</div>`);}
@@ -2614,12 +2624,15 @@ document.addEventListener('click',async event=>{
     // Busca pausada por falta de áreas leva direto ao campo que resolve; senão, ao painel de automação.
     closeDialog();
     const paused=state.hub.automation?.last_search?.status==='config';
+    state.settingsSection='vagas';
     navigate('settings',true,false);
     main.querySelector(paused?'.job-preferences-panel':'.automation-panel')?.scrollIntoView({block:'start'});
     main.querySelector(paused?'.job-preferences-form textarea[name="keywords"]':'.automation-panel .switch-input')?.focus({preventScroll:true});
     return;
   }
   if(action==='notifications')return toggleNotifications();
+  if(action==='settings-section'){state.settingsSection=target.dataset.value;render();main.querySelector(`.settings-nav-item[data-value="${state.settingsSection}"]`)?.focus({preventScroll:true});return;}
+  if(action.startsWith('go-settings-')){state.settingsSection=action.slice(12);closeDialog();closeNotifications();return navigate('settings',true,true);}
   if(action.startsWith('go-')){closeDialog();closeNotifications();return navigate(action.slice(3),true,true);}
   if(action==='health-step')return setHealthMeasure(target.dataset.key,healthMeasures()[target.dataset.key]+Number(target.dataset.step));
   if(action==='save-health')return withBusy(target,async()=>{
@@ -2706,6 +2719,7 @@ document.addEventListener('click',async event=>{
     }catch(error){
       if(/palavras?-chave|preferências/i.test(error.message)){
         if(await confirmKito(`${error.message} Abrir as preferências de vagas agora?`)){
+          state.settingsSection='vagas';
           navigate('settings',true,false);
           main.querySelector('.job-preferences-panel')?.scrollIntoView({block:'start'});
           main.querySelector('.job-preferences-form textarea[name="keywords"]')?.focus({preventScroll:true});

@@ -528,7 +528,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; }
 .intro-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* ───────────── Hoje ───────────── */
-.hoje-grid { flex: 1; display: grid; grid-template-rows: max-content; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; gap: 18px; }
+.hoje-grid { display: grid; grid-template-rows: max-content; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: dense; gap: 18px; }
 .hoje-week { grid-column: 1 / -1; }
 .hoje-money { grid-column: 1 / -1; }
 @media (min-width: 1440px) {
@@ -899,6 +899,7 @@ button.history-row > svg { width: 14px; height: 14px; color: var(--label-3); }
 
 /* Grade de duas colunas independentes (cada uma empilha seus painéis). */
 .finance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; margin-bottom: 18px; }
+.finance-wide { margin-bottom: 18px; }
 .finance-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 .finance-grid .panel { margin-bottom: 0; }
 .finance-empty-line { color: var(--label-2); font-size: 13px; padding: 6px 0 4px; max-width: 60ch; }
@@ -1235,6 +1236,25 @@ button.history-row > svg { width: 14px; height: 14px; color: var(--label-3); }
 }
 .settings-time:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 45%, transparent); }
 .automation-footnote { margin: 14px 0 0; font-size: 12.5px; }
+/* Seções à esquerda e um assunto por vez à direita, como em Ajustes. */
+.settings-layout { display: grid; grid-template-columns: 220px minmax(0, 720px); gap: 24px; align-items: start; }
+.settings-nav { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-item { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--label); font: inherit; font-size: 14px; font-weight: 500; text-align: left; cursor: pointer; }
+.settings-nav-item:hover { background: var(--fill-2); }
+.settings-nav-item.is-active { background: var(--fill-hover); color: var(--accent-text); font-weight: 600; }
+.settings-nav-item:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 45%, transparent); }
+.settings-nav-dot { width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--orange); }
+.settings-content { min-width: 0; }
+.settings-content > .settings-panel:last-child { margin-bottom: 0; }
+.settings-more { border-top: .5px solid var(--separator); padding-top: 12px; }
+.settings-more > summary { cursor: pointer; font-size: 13.5px; font-weight: 600; }
+.settings-more-body { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; }
+.settings-more .job-sources-field legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 900px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .settings-nav-item { flex: none; }
+}
 /* Atalhos que rolam até o painel deixam o título visível abaixo da barra superior. */
 .automation-panel, .job-preferences-panel { scroll-margin-top: 64px; }
 .theme-options { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; }
@@ -1727,17 +1747,12 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
   main[data-view="tasks"] > * { grid-column: 1 / -1; }
   main[data-view="tasks"] > .task-group { grid-column: auto; margin-top: 0; min-height: calc(100vh - 270px); }
 }
-@media (min-width: 1280px) {
-  main[data-view="settings"] { display: block; columns: 2; column-gap: 18px; }
-  main[data-view="settings"] > :first-child { column-span: all; }
-  main[data-view="settings"] > .settings-panel { break-inside: avoid; }
-}
 .saude-side > .health-card { flex: 1 0 auto; justify-content: space-evenly; }
 .saude-side:last-child > .health-card { justify-content: flex-start; }
 .saude-side:last-child > .health-card > .health-empty, .saude-side:last-child > .health-card > .sleep-chart { margin-block: auto; }
 
 /* Assistente de finanças */
-.finance-assistant { display: grid; gap: 12px; }
+.finance-assistant { display: grid; gap: 12px; margin-bottom: 18px; }
 .assistant-log { display: grid; gap: 14px; max-height: 360px; overflow-y: auto; }
 .assistant-turn { display: grid; gap: 6px; }
 .assistant-turn p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
@@ -1763,7 +1778,7 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 :root[data-theme="dark"] .ka-marks i { color: #d6ff44; -webkit-text-stroke: 0; }
 .ka-shadow { fill: rgba(0, 0, 0, .22); transform-box: fill-box; transform-origin: 50% 50%; }
 :root[data-theme="dark"] .ka-shadow { fill: rgba(0, 0, 0, .45); }
-.assistant-stage { position: relative; height: 100px; margin-bottom: -4px; display: flex; align-items: flex-end; }
+.assistant-stage { position: relative; height: 70px; margin-bottom: -4px; display: flex; align-items: flex-end; }
 
 #kito-splash { position: absolute; inset: 0; z-index: 40; display: grid; place-content: center; justify-items: center; gap: 18px; background: var(--bg); }
 #kito-splash .ks-stage { width: 168px; }

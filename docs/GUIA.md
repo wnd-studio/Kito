@@ -39,7 +39,7 @@ Os testes utilizam bancos temporários e dependem de Microsoft Edge e Playwright
 
 Ao abrir o aplicativo, use a barra lateral para navegar entre **Hoje, Vagas, Correio, Tarefas, Rotina, Finanças, Espaços, Meu PC, Atalhos e Configurações**. Use `Ctrl+K` para buscar páginas e espaços ou abrir ações rápidas como **Nova tarefa**, **Nova atividade na rotina**, **Novo lançamento** e **Adicionar vaga**. Use as setas, Enter e Esc para navegar e fechar a busca. Em **Hoje**, você pode ocultar os valores financeiros.
 
-Em **Configurações → Preferências de vagas**, defina suas áreas, palavras-chave, regiões aceitas, trabalho remoto, senioridade e pontuação mínima. Uma instalação nova começa com filtros gerais, sem profissão ou cidade predefinidas. Alterar os critérios afeta as próximas importações, preservando as vagas existentes. Também é possível ocultar módulos e reorganizar os cards da visão geral.
+Em **Configurações → Vagas**, defina suas áreas, palavras-chave, regiões aceitas, trabalho remoto, senioridade e pontuação mínima. Uma instalação nova começa com filtros gerais, sem profissão ou cidade predefinidas. Alterar os critérios afeta as próximas importações, preservando as vagas existentes. Também é possível ocultar módulos e reorganizar os cards da visão geral.
 
 Em **Vagas → Adicionar vaga**, informe empresa, cargo e link do anúncio para salvar uma oportunidade manualmente. O link de candidatura, localização, contrato e demais detalhes são opcionais. Novas vagas ficam aguardando revisão. A lista mostra a data e a hora em que cada vaga foi adicionada ao Kito, ordenando as mais recentes primeiro. O aplicativo identifica links duplicados e evita reimportar vagas já descartadas.
 
