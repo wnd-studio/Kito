@@ -124,3 +124,31 @@ test('só uma renovação de token por vez, gravada antes de usar', async () => 
   assert.equal(await cloud.accessToken(), fresh);
   assert.equal(requests, 1);
 });
+
+test('chave do Pluggy vai junto, volta só onde falta, some quando é apagada e não aparece no estado', async () => {
+  const server = fakeServer();
+  let key = { clientId: 'cliente-teste', clientSecret: 'segredo-teste' };
+  const written = [];
+  const secrets = { read: () => key, write: value => { written.push(value); key = value; } };
+  const backup = createCloudBackup({ auth, fetchImpl: server.fetch, secrets });
+  forgetState();
+  await backup.sync();
+  assert.equal(server.row.data.secrets.pluggy.clientSecret, 'segredo-teste');
+  const state = db.prepare("SELECT value FROM hub_preferences WHERE key='cloud_backup_state'").get().value;
+  assert.ok(!(state + JSON.stringify(backup.status())).includes('segredo-teste'));
+
+  key = null;
+  wipe();
+  forgetState();
+  await backup.sync();
+  assert.equal(written.length, 1, 'restaura a chave num PC sem chave');
+  key = { clientId: 'outro', clientSecret: 'outro' };
+  wipe();
+  forgetState();
+  await backup.sync();
+  assert.equal(written.length, 1, 'não troca a chave deste PC sozinho');
+
+  key = null;
+  await backup.sync();
+  assert.equal(server.row.data.secrets, undefined);
+});

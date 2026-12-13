@@ -1,6 +1,7 @@
 // Cópia dos dados do PC na conta (Supabase, tabela kito_backups; ver supabase/schema.sql).
 // Uma cópia inteira por conta, com número de revisão: nunca sobrescreve em silêncio o que
-// outro computador salvou. Chaves (Pluggy, Groq, Gmail) e a senha da rede local não sobem.
+// outro computador salvou. A chave do Pluggy vai junto (em data.secrets), protegida só pelo RLS:
+// quem entra na conta consegue ler. Chaves do Groq e do Gmail e a senha da rede local não sobem.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -103,8 +104,17 @@ const counts = data => ({
 });
 const hashOf = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 
-export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname(), onRestore = () => {} }) {
+const validPluggy = value => [value?.clientId, value?.clientSecret].every(text => typeof text === 'string' && text.length > 0 && text.length <= 500);
+
+export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname(), onRestore = () => {}, secrets = { read: () => null, write: () => {} } }) {
   let running = null;
+
+  const snapshot = () => {
+    const data = exportData();
+    const pluggy = secrets.read();
+    if (validPluggy(pluggy)) data.secrets = { pluggy: { clientId: pluggy.clientId, clientSecret: pluggy.clientSecret } };
+    return data;
+  };
 
   async function rest(query, { method = 'GET', body } = {}) {
     const token = await auth.accessToken();
@@ -148,12 +158,15 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     return true;
   }
 
-  async function download(userId) {
+  async function download(userId, replaceKey) {
     const row = (await rest(`?${mine(userId)}&select=rev,data`))[0];
     if (!row) throw Error('Não há cópia salva nesta conta.');
     localCopy();
     importData(row.data);
-    saved(userId, row.rev, exportData(), { restoredAt: new Date().toISOString() });
+    const pluggy = row.data.secrets?.pluggy;
+    // Sozinho, só preenche o que falta; a chave deste PC só é trocada a pedido.
+    if (validPluggy(pluggy) && (replaceKey || !validPluggy(secrets.read()))) secrets.write({ clientId: pluggy.clientId, clientSecret: pluggy.clientSecret });
+    saved(userId, row.rev, snapshot(), { restoredAt: new Date().toISOString() });
     onRestore();
   }
 
@@ -162,8 +175,8 @@ export function createCloudBackup({ auth, fetchImpl = fetch, device = hostname()
     if (!user) return { signedIn: false };
     try {
       const state = readState();
-      const data = exportData();
-      if (choice === 'cloud') await download(user.id);
+      const data = snapshot();
+      if (choice === 'cloud') await download(user.id, true);
       else if (choice === 'local') {
         const remote = await remoteHead(user.id);
         if (!await upload(user.id, remote?.rev, data)) conflicted(user.id, await remoteHead(user.id));

@@ -423,7 +423,13 @@ async function createDesktopWindow() {
   const { createCloudAuth } = await import('../cloud.mjs');
   const cloudAuth = createCloudAuth({ readSession: readCloudSession, writeSession: writeCloudSession, openBrowser: url => shell.openExternal(url) });
   const { createCloudBackup } = await import('../cloud-backup.mjs');
-  const cloudBackup = createCloudBackup({ auth: cloudAuth });
+  const cloudBackup = createCloudBackup({
+    auth: cloudAuth,
+    secrets: {
+      read: () => pluggyCredentials,
+      write: value => { savePluggyCredentials(value); pluggyCredentials = value; refreshPluggyProvider(); }
+    }
+  });
   const syncCloud = () => cloudBackup.sync().catch(error => console.error(`Cópia na conta: ${error.message}`));
   if (!isolatedTestData) {
     setTimeout(syncCloud, 8000);
@@ -485,6 +491,7 @@ async function createDesktopWindow() {
     savePluggyCredentials({ clientId, clientSecret });
     pluggyCredentials = { clientId, clientSecret };
     refreshPluggyProvider();
+    cloudBackup.sync().catch(() => {});
     return { configured: true };
   });
   ipcMain.handle('wnd:bank-clear', event => {
@@ -492,6 +499,7 @@ async function createDesktopWindow() {
     rmSync(credentialsFile(), { force: true });
     pluggyCredentials = null;
     refreshPluggyProvider();
+    cloudBackup.sync().catch(() => {});
     return { configured: Boolean(process.env.PLUGGY_CLIENT_ID && process.env.PLUGGY_CLIENT_SECRET) };
   });
   process.env.KITO_MICA = useMica ? '1' : '0';

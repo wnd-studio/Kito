@@ -1867,7 +1867,7 @@ function backupRow(){
   const total=backup.counts;
   const summary=total?` · ${countLabel(total.accounts,'conta de banco','contas de banco')}, ${countLabel(total.transactions,'lançamento','lançamentos')}, ${countLabel(total.jobs,'vaga','vagas')}`:'';
   const text=backup.error?escapeHTML(backup.error):backup.at?`Última cópia: ${backupDate(backup.at)}${summary}`:'Ainda sem cópia.';
-  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>Chaves do Pluggy, da IA e do Gmail ficam só neste computador.</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
+  return `<div class="settings-row"><span><strong>Cópia na conta</strong><small>${text}</small><small>A chave do Pluggy vai junto, para os bancos voltarem em outro PC. As da IA e do Gmail ficam só neste.</small></span><button type="button" class="button outline" data-action="cloud-backup">Salvar agora</button></div>`;
 }
 async function refreshBackup(){
   if(!window.wndCloud?.backupStatus)return;
@@ -1888,7 +1888,7 @@ function cloudPanel(){
   const user=state.cloud?.user;
   if(user)return `<div class="settings-list"><div class="settings-row"><span><strong>${escapeHTML(user.name||user.email)}</strong><small>${escapeHTML(user.email)} · entrou com ${escapeHTML(PROVIDER_NAMES[user.provider]||user.provider)}</small></span><button type="button" class="button subtle" data-action="cloud-signout">Sair</button></div>${backupRow()}</div>`;
   if(state.cloudBusy)return `<div class="settings-list"><div class="settings-row"><span><strong>Termine o login no navegador</strong><small>Abrimos a página do ${escapeHTML(PROVIDER_NAMES[state.cloudBusy])}. Depois volte para o Kito.</small></span><button type="button" class="button subtle" data-action="cloud-cancel">Cancelar</button></div></div>`;
-  return `<p class="panel-description">Entre para guardar os seus dados na conta, com finanças e bancos, e recuperar tudo em outro computador.</p>
+  return `<p class="panel-description">Entre para guardar os seus dados na conta, com finanças, bancos e a chave do Pluggy, e recuperar em outro computador.</p>
     <div class="settings-list"><div class="settings-row"><span><strong>Entrar no Kito</strong><small>Abre o seu navegador. O Kito não vê a sua senha.</small></span><span class="cloud-buttons">${providerButtons()}</span></div></div>`;
 }
 function syncPanel(){
