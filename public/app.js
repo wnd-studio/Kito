@@ -2328,8 +2328,7 @@ async function syncBanks({automatic=false}={}){
   bankSyncInFlight=(async()=>{
     try{
       stopPhases=window.kitoMotion?.phases($('#footer-sync'),['Pedindo atualização aos bancos…','Aguardando os bancos e importando os lançamentos…'],5000);
-      const result=await api('/api/banking/sync',{});
-      stopPhases?.();
+      const result=await api('/api/banking/sync',{}).finally(()=>stopPhases?.());
       state.bankSyncError=result.failures.length?`${result.failures.length} conexão(ões) com erro.`:null;
       await load({silent:automatic,forceRender:true});
       if(!automatic){

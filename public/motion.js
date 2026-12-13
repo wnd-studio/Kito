@@ -142,7 +142,8 @@
     let index = 0;
     element.textContent = labels[0];
     const timer = setInterval(() => {
-      index = Math.min(index + 1, labels.length - 1);
+      if (index === labels.length - 1) return clearInterval(timer);
+      index++;
       element.textContent = labels[index];
       if (!reduced()) element.animate([{opacity: .2}, {opacity: 1}], {duration: 250});
     }, every);
@@ -188,6 +189,7 @@
     root.addEventListener('touchstart', event => {
       const row = event.target.closest(ROWS);
       const control = row?.querySelector(tick);
+      if (control?.classList.contains('checked')) return void (drag = null); // o gesto só marca, nunca desmarca
       drag = control && event.touches.length === 1 ? {row, control, x: event.touches[0].clientX, y: event.touches[0].clientY, at: event.timeStamp, dx: 0, axis: null} : null;
     }, {passive: true});
     root.addEventListener('touchmove', event => {
