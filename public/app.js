@@ -581,7 +581,7 @@ function render(){
     lastRenderedView=state.view;
   }
   if(state.updates?.updateAvailable){
-    main.insertAdjacentHTML('afterbegin',`<aside class="update-banner" role="status"><div><strong>Nova versão do Kito disponível · ${escapeHTML(state.updates.latestVersion)}</strong><span>Você está usando a versão ${escapeHTML(state.updates.currentVersion)}. Baixe a mais recente para continuar atualizado.</span></div><button type="button" class="button primary" data-action="download-update">${icon('download',17)} Baixar atualização</button></aside>`);
+    main.insertAdjacentHTML('afterbegin',`<aside class="update-banner" role="status"><div><strong>Nova versão do Kito disponível · ${escapeHTML(state.updates.latestVersion)}</strong><span>Você está usando a versão ${escapeHTML(state.updates.currentVersion)}. Baixe a mais recente para continuar atualizado.</span></div><button type="button" class="button primary" data-action="download-update">${icon('download',17)} Atualizar</button></aside>`);
   }
   main.dataset.view=state.view;
   if(state.view==='overview')decorateHoje(entering);
@@ -1857,7 +1857,8 @@ function drawLoginGate(){
     <p>${waiting?`Termine o login do ${PROVIDER_NAMES[waiting]} no navegador e volte para cá.`:'Com uma conta, você recupera seus dados em outro computador. Ela é opcional e o Kito não vê a sua senha.'}</p>
     <div class="gate-buttons">${waiting?'<button type="button" class="button outline" data-gate="cancel">Cancelar</button>':providerButtons()}</div>
     <p class="gate-error" role="alert" ${loginGate.dataset.error?'':'hidden'}>${escapeHTML(loginGate.dataset.error||'')}</p>
-    <button type="button" class="button outline gate-skip-main" data-gate="skip">Continuar sem conta</button></div>`;
+    <button type="button" class="button outline gate-skip-main" data-gate="skip">Continuar sem conta</button>
+    <p class="gate-legal">Ao continuar, você aceita os <a href="https://github.com/wnd-studio/Kito/blob/main/docs/TERMOS.md" target="_blank" rel="noopener">termos</a> e a <a href="https://github.com/wnd-studio/Kito/blob/main/docs/PRIVACIDADE.md" target="_blank" rel="noopener">política de privacidade</a>.</p></div>`;
 }
 function closeLoginGate(){
   if(!loginGate)return;
@@ -2033,7 +2034,7 @@ function settingsBody(section){
       <div class="job-preferences-footer"><span>Valem a partir da próxima busca.</span><button type="submit" class="button primary">${icon('check',16)} Salvar preferências</button></div>
     </form>
   `,'job-preferences-panel')}`;
-  if(section==='sobre')return settingsPanel('Sobre o Kito',`<div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="spec-row"><span>Seus dados</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Neste computador'}</strong></div>`+`<div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div>`+(window.wndWindow?.reportProblem?`<div class="settings-list"><div class="settings-row"><span><strong>Relatar um problema</strong><small>Abre uma página pública no GitHub com a versão preenchida.</small></span><button type="button" class="button outline" data-action="report-problem">${icon('external',16)} Relatar</button></div><div class="settings-row"><span><strong>Registro de erros</strong><small>Arquivo neste computador, para anexar se quiser.</small></span><button type="button" class="button subtle" data-action="show-error-log">Mostrar arquivo</button></div></div>`:''),'settings-about');
+  if(section==='sobre')return settingsPanel('Sobre o Kito',`<div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="spec-row"><span>Seus dados</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Neste computador'}</strong></div>`+`<div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div>`+(window.wndWindow?.reportProblem?`<div class="settings-list"><div class="settings-row"><span><strong>Relatar um problema</strong><small>Abre uma página pública no GitHub com a versão preenchida.</small></span><button type="button" class="button outline" data-action="report-problem">${icon('external',16)} Relatar</button></div><div class="settings-row"><span><strong>Registro de erros</strong><small>Arquivo neste computador, para anexar se quiser.</small></span><button type="button" class="button subtle" data-action="show-error-log">Mostrar arquivo</button></div></div>`:'')+`<p class="help-text"><a href="https://github.com/wnd-studio/Kito/blob/main/docs/PRIVACIDADE.md" target="_blank" rel="noopener">Política de privacidade</a> · <a href="https://github.com/wnd-studio/Kito/blob/main/docs/TERMOS.md" target="_blank" rel="noopener">Termos de uso</a></p>`,'settings-about');
   return `${settingsPanel('Aparência',`
     <div class="theme-options" role="group" aria-label="Aparência do aplicativo">${Object.entries(themes).map(([key, theme])=>`<button type="button" class="theme-option ${activeTheme===key?'is-active':''}" data-action="set-theme" data-theme="${key}" aria-pressed="${activeTheme===key}"><span class="theme-preview theme-preview-${key}" aria-hidden="true"><span></span><span></span><span></span></span><strong>${theme.label}</strong></button>`).join('')}</div>
     <div class="accent-row"><span><strong>Cor de destaque</strong></span><div class="accent-options" role="group" aria-label="Cor de destaque">${Object.entries(accents).map(([key,label])=>`<button type="button" class="accent-swatch" data-action="set-accent" data-accent="${key}" aria-pressed="${activeAccent===key}" aria-label="${label}" title="${label}"></button>`).join('')}</div></div>`,'appearance-settings')}
@@ -2527,7 +2528,7 @@ document.addEventListener('click',async event=>{
   const target=event.target.closest('[data-action]');if(!target)return;
   const {action,id}=target.dataset;
   if(action==='check-updates')return checkKitoUpdates({manual:true});
-  if(action==='download-update')return window.wndWindow?.openUpdate?.().catch(()=>toast('Não foi possível abrir a página de download.','error'));
+  if(action==='download-update'){toast('Preparando a atualização…');return window.wndWindow?.openUpdate?.().catch(()=>toast('Não foi possível atualizar. Tente pela página de download.','error'));}
   if(action==='set-theme'){
     applyTheme(target.dataset.theme);
     render();

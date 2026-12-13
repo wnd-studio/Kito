@@ -145,8 +145,10 @@ function applyAppearance() {
   root.dataset.accent = ACCENTS.includes(accent) ? accent : 'kito';
   const dark = appearance === 'dark' || (appearance === 'auto' && darkQuery.matches);
   if (native) {
-    StatusBar.setStyle({style: dark ? Style.Dark : Style.Light}).catch(() => {});
-    if (Capacitor.getPlatform() === 'android') StatusBar.setBackgroundColor({color: dark ? '#000000' : '#f2f2f7'}).catch(() => {});
+    // No Android a faixa do sistema mostra o fundo escuro da janela: os ícones precisam ser sempre claros.
+    const android = Capacitor.getPlatform() === 'android';
+    StatusBar.setStyle({style: dark || android ? Style.Dark : Style.Light}).catch(() => {});
+    if (android) StatusBar.setBackgroundColor({color: '#141615'}).catch(() => {});
   }
 }
 darkQuery.addEventListener?.('change', applyAppearance);
@@ -550,7 +552,8 @@ async function openLoginGate() {
     <h1 id="gate-title" tabindex="-1" autofocus>Entre no Kito</h1><p>Use a sua conta para continuar. O Kito não vê a sua senha.</p>
     <div class="gate-buttons">${providerButtons()}</div>
     <p class="gate-error" role="alert" hidden></p>
-    <button type="button" class="gate-skip" data-gate="skip">Continuar sem conta</button></div>`;
+    <button type="button" class="gate-skip" data-gate="skip">Continuar sem conta</button>
+    <p class="gate-legal">Ao continuar, você aceita os <a href="https://github.com/wnd-studio/Kito/blob/main/docs/TERMOS.md" target="_blank" rel="noopener">termos</a> e a <a href="https://github.com/wnd-studio/Kito/blob/main/docs/PRIVACIDADE.md" target="_blank" rel="noopener">privacidade</a>.</p></div>`;
   loginGate.addEventListener('cancel', event => event.preventDefault());
   loginGate.addEventListener('click', async event => {
     const button = event.target.closest('button');

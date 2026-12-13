@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { release } from 'node:os';
 import { checkLatestRelease } from './update-check.mjs';
 import { showSplash } from './splash.mjs';
+import { downloadUpdate } from './self-update.mjs';
 import { execFile } from 'node:child_process';
 import { RUN_KEY, STARTUP_NAMES, staleStartupEntry } from './startup-repair.mjs';
 import { appendError } from './error-log.mjs';
@@ -452,9 +453,26 @@ async function createDesktopWindow() {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
     return checkLatestRelease(app.getVersion());
   });
+  let updating = null;
+  const openDownloads = () => shell.openExternal('https://github.com/wnd-studio/Kito/releases/latest');
+  // Instalado: baixa e pergunta antes de reiniciar. Portátil, desenvolvimento ou falha: abre a página.
+  async function selfUpdate() {
+    if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE) return openDownloads();
+    let update;
+    try { update = await downloadUpdate(); }
+    catch (error) { logError('atualização', error); return openDownloads(); }
+    if (!update) return openDownloads();
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'info', buttons: ['Reiniciar e atualizar', 'Depois'], defaultId: 0, cancelId: 1,
+      message: `Kito ${update.version} pronto para instalar`,
+      detail: 'O app fecha, atualiza e abre de novo. Seus dados continuam.'
+    });
+    if (response === 0) update.install();
+  }
   ipcMain.handle('wnd:updates-open', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
-    return shell.openExternal('https://github.com/wnd-studio/Kito/releases/latest');
+    updating ||= selfUpdate().finally(() => { updating = null; });
+    return updating;
   });
   ipcMain.handle('wnd:report-problem', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');

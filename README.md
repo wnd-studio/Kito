@@ -10,7 +10,7 @@ Um aplicativo para Windows que reúne oportunidades de trabalho, tarefas, rotina
 
 [**Como usar**](#comece-aqui) · [**Funcionalidades**](#o-que-você-encontra-no-kito) · [**Desenvolvimento**](#para-desenvolvedores) · [**Guia completo**](docs/GUIA.md)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.3.15-252826?style=flat-square&labelColor=141615&color=D6FF44)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.3.16-252826?style=flat-square&labelColor=141615&color=D6FF44)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows-252826?style=flat-square&labelColor=141615)
 ![Tecnologias](https://img.shields.io/badge/Electron-Node.js%20%2B%20SQLite-252826?style=flat-square&labelColor=141615)
 
@@ -49,9 +49,15 @@ Os dados são armazenados localmente em SQLite. As integrações externas são o
 
 **[Baixar Kito para Windows](https://github.com/wnd-studio/Kito/releases/latest)**
 
+Primeira vez? Siga o **[Comece aqui](docs/COMECE-AQUI.md)**.
+
 Na página de download, escolha **Kito Setup** para instalar normalmente ou **Kito** sem Setup para executar a versão portátil. O Kito verifica se há uma nova versão disponível e mostra um aviso com botão para baixar a atualização. Você também pode procurar atualizações em **Configurações → Sobre o Kito**.
 
 > **Importante:** Windows pode exibir um aviso de segurança para versões compiladas sem assinatura digital. Confira a origem do arquivo antes de executá-lo.
+
+### Quero usar no Android
+
+Na [mesma página](https://github.com/wnd-studio/Kito/releases/latest), baixe **Kito-Android.apk** e permita instalar apps dessa fonte. Ainda não há versão na Play Store.
 
 ### Para desenvolvedores
 
@@ -96,7 +102,8 @@ Antes de conectar serviços externos, confira as permissões e a configuração 
 - **Aplicativo móvel:** a pasta `mobile/` contém a versão Android e iOS (Vite + Capacitor). Para testar, execute `npm ci` e `npm test` dentro de `mobile/`; para gerar o build web, use `npm run build`.
 - **Identidade visual:** [Sistema visual do Kito](DESIGN.md).
 - **Documentação detalhada:** [Guia de uso e desenvolvimento](docs/GUIA.md).
-- **Licença:** nenhuma licença de redistribuição foi declarada neste repositório.
+- **Licença:** [todos os direitos reservados](LICENSE).
+- **Seus dados:** [política de privacidade](docs/PRIVACIDADE.md) e [termos de uso](docs/TERMOS.md).
 
 <div align="center">
 

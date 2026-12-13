@@ -109,6 +109,10 @@ jobs:
             adb shell am start -n br.net.wnd.kito/.MainActivity
             sleep 25
             adb shell pidof br.net.wnd.kito
+            adb exec-out screencap -p > output/Kito-Android-emulator-login.png
+            # Primeira tela é o login: segue sem conta antes de testar a navegação.
+            adb shell input tap 540 1590
+            sleep 5
             adb exec-out screencap -p > output/Kito-Android-emulator-home.png
             adb shell input tap 330 2140
             sleep 5

@@ -1968,3 +1968,6 @@ html:has(.login-gate[open]) { overflow: hidden; }
 .search-sources-wrap .search-diagnostics { margin-top: 10px; }
 @media (max-height: 780px) { .onb-routine { min-height: 42px; padding-top: 2px; padding-bottom: 2px; } }
 .job-form > .split-actions { position: sticky; bottom: -22px; z-index: 1; margin: 0 -22px; padding: 10px 22px; background: var(--surface-raised); border-top: .5px solid var(--separator); }
+
+.gate-legal{margin:var(--space-3,12px) 0 0;font-size:12px;opacity:.75;text-align:center}
+.gate-legal a{color:inherit}
