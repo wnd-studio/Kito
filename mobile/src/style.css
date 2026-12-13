@@ -565,3 +565,14 @@ form.group .field input { flex: 1; min-width: 0; border: 0; background: transpar
 .gate-buttons { display: grid; justify-items: stretch; gap: 10px; width: 100%; margin-top: 10px; }
 .gate-error { color: var(--red-text) !important; }
 .gate-skip { min-height: 36px; border: 0; background: none; color: var(--label-3); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+/* ───────────── Movimento (ver public/motion.js) ───────────── */
+.motion-ghost { position: fixed; z-index: 120; pointer-events: none; white-space: nowrap; transform-origin: top left; }
+.primary-button { transition: transform 260ms cubic-bezier(.34, 1.6, .5, 1); }
+.primary-button:active { transform: scale(.97, .94); transition-duration: 60ms; }
+#toast { transition: opacity 200ms ease, transform 360ms cubic-bezier(.34, 1.5, .5, 1); }
+.list-row { touch-action: pan-y; }
+.sheet-bar { touch-action: none; }
+.status-strip { scroll-snap-type: x proximity; }
+.status-strip > * { scroll-snap-align: start; }
+@media (prefers-reduced-motion: reduce) { .primary-button, #toast { transition: opacity 160ms ease !important; } }

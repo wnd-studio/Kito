@@ -1,4 +1,5 @@
 import './style.css';
+import '../../public/motion.js'; // mesmas regras de movimento do PC
 import { loadSync, saveSync, syncState, patchSync, isLoggedIn, login, logout, exchange, normalizeServer } from './sync.js';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
@@ -18,6 +19,9 @@ const storageKey = 'kito.mobile.data.v1';
 const native = Capacitor.isNativePlatform();
 const main = document.querySelector('#main');
 setupRubberBand(main);
+const motion = globalThis.kitoMotion;
+motion.swipeToCheck(main, '.tick');
+let renderedPage = null;
 const tabs = document.querySelector('#tabs');
 const header = document.querySelector('#app-header');
 const headerTitle = document.querySelector('#header-title');
@@ -564,6 +568,8 @@ function render() {
   const view = {home:renderHome, tasks:renderTasks, routine:renderRoutine, finance:renderFinance,
     more:renderMore, jobs:renderJobs, spaces:renderSpaces, shortcuts:renderShortcuts, settings:renderSettings, account:renderAccount};
   main.innerHTML = (view[page] || renderHome)();
+  motion.afterRender(main, {view: page, entering: renderedPage !== page});
+  renderedPage = page;
   const activeTab = navigation.some(([key]) => key === page) ? page : 'more';
   tabs.innerHTML = navigation.map(([key,label,glyph]) => `<button class="tab ${activeTab === key ? 'active' : ''}" type="button" data-nav="${key}" ${activeTab === key ? 'aria-current="page"' : ''}>${icon(glyph, 24)}<span>${label}</span></button>`).join('');
   headerTitle.textContent = pages[page] || 'Kito';
@@ -620,6 +626,7 @@ function openEditor(kind, id = null) {
   editor.querySelector('input:not([type=checkbox]):not([type=radio])')?.focus();
 }
 const closeEditor = () => { if (editor.open) editor.close(); };
+motion.flingToClose(editor, editor.querySelector('.sheet-bar'), closeEditor);
 editor.addEventListener('close', () => { draftEditor = null; editorFieldsBox.innerHTML = ''; });
 editor.addEventListener('click', event => { if (event.target === editor) closeEditor(); });
 editorFieldsBox.addEventListener('change', event => {
@@ -760,18 +767,23 @@ function navigate(destination) {
   const changed = destination !== page;
   page = destination;
   render();
+  window.scrollTo(0, 0);
   if (changed) {
     main.classList.remove('page-enter');
     void main.offsetWidth;
     main.classList.add('page-enter');
   }
-  window.scrollTo(0, 0);
 }
 document.addEventListener('click', async event => {
   const target = event.target.closest('button');
   if (!target) return;
   if (target.dataset.close !== undefined) { closeEditor(); return; }
-  if (target.dataset.nav) { navigate(target.dataset.nav); return; }
+  if (target.dataset.nav) {
+    navigate(target.dataset.nav);
+    // A página nasce do cartão tocado.
+    if (target.matches('.summary-card, .balance-card')) { main.classList.remove('page-enter'); motion.grow(main); }
+    return;
+  }
   if (target.dataset.add) { openEditor(target.dataset.add); return; }
   if (target.dataset.edit) { openEditor(target.dataset.edit, Number(target.dataset.id)); return; }
   if (target.dataset.open) { await openLink(target.dataset.open); return; }
@@ -829,6 +841,11 @@ document.addEventListener('click', async event => {
         if (data.billPayments[key]) delete data.billPayments[key]; else data.billPayments[key] = true;
       }
     });
+    const marked = main.querySelector(`[data-toggle="${type}"][data-id="${id}"].checked`);
+    motion.pop(marked);
+    // Pico e fim: fechar o dia merece uma confirmação própria, sem festa.
+    if (marked && type === 'tasks' && data.tasks.every(item => item.done)) notify('Tudo feito por hoje.');
+    if (marked && type === 'routines' && data.routines.every(item => data.routineDays[`${today()}:${item.id}`])) notify('Rotina de hoje completa.');
     return;
   }
   if (target.dataset.remove) {
@@ -837,6 +854,7 @@ document.addEventListener('click', async event => {
     const item = data[kind]?.find(entry => entry.id === id);
     closeEditor();
     if (!item || !await confirmAction(`“${item.title}” será excluído deste aparelho.`)) return;
+    await motion.leave(main.querySelector(`[data-edit="${kind}"][data-id="${id}"]`)?.closest('.list-row'));
     if (await mutate(() => { data[kind] = data[kind].filter(entry => entry.id !== id); })) notify('Registro excluído.');
   }
 });

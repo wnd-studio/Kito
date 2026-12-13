@@ -154,6 +154,21 @@ async function main() {
     const narrow = await page.evaluate(() => ({scroll:document.documentElement.scrollWidth,inner:window.innerWidth}));
     assert.ok(narrow.scroll <= narrow.inner + 1,`Overflow 320px ${JSON.stringify(narrow)}`);
     await page.screenshot({path:join(root,'test-output','kito-mobile-320.png'),fullPage:true});
+    // Arremesso: deslizar a linha para a direita marca a tarefa; um toque curto não.
+    await page.locator('[data-nav="tasks"]').last().click();
+    const swipe = distance => page.locator('.list-row').first().evaluate(async (row,dx) => {
+      const send = (type,x) => { const touch = new Touch({identifier:1,target:row,clientX:x,clientY:200}); row.dispatchEvent(new TouchEvent(type,{touches:type==='touchend'?[]:[touch],changedTouches:[touch],bubbles:true,cancelable:true})); };
+      send('touchstart',20);
+      await new Promise(done => setTimeout(done,200));
+      send('touchmove',20+dx);
+      send('touchend',20+dx);
+    },distance);
+    const done = () => page.locator('.list-row.is-done').count();
+    const before = await done();
+    await swipe(20);
+    assert.equal(await done(),before,'Deslize curto não marca nada');
+    await swipe(160);
+    await page.waitForFunction(count => document.querySelectorAll('.list-row.is-done').length !== count, before);
     assert.deepEqual(errors,[],'Erros JavaScript');
     console.log('Mobile UI validada: CRUD, persistência, rotinas, finanças, vagas, espaços, atalhos, tema, backup e 320/390 px.');
   } finally {

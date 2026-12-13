@@ -585,6 +585,7 @@ function render(){
   }
   main.dataset.view=state.view;
   if(state.view==='overview')decorateHoje(entering);
+  window.kitoMotion?.afterRender(main,{view:state.view,entering});
 }
 function pageHeading(title,subtitle,action='') {return `<section class="page-heading"><div><h1>${title}</h1><p>${subtitle}</p></div>${action}</section>`;}
 function sectionLink(view,label='Ver tudo'){return `<a class="section-link" href="#${view}" data-view="${view}">${label} ${icon('arrow',15)}</a>`;}
@@ -1393,7 +1394,7 @@ function mailView() {
           ? `<form data-form="mail-configure" class="mail-config-form"><p>O Client ID já está salvo. Informe o Client Secret correspondente para concluir a configuração.</p><label class="form-field"><span>Client Secret do Google OAuth</span><input type="password" name="clientSecret" placeholder="Cole o Client Secret gerado pelo Google" required autocomplete="new-password" spellcheck="false" maxlength="512"></label><button type="submit" class="button primary">${icon('check',16)} Salvar Client Secret</button></form>`
           : `<div class="mail-connect-actions"><button type="button" class="button primary" data-action="mail-connect" ${state.mailConnecting || state.mailCancelling?'disabled':''}>${icon('link',16)} ${state.mailConnecting?'Aguardando autorização...':'Conectar Gmail'}</button>${state.mailConnecting?`<button type="button" class="button outline" data-action="mail-connect-cancel" ${state.mailCancelling?'disabled':''}>${state.mailCancelling?'Cancelando...':'Cancelar'}</button>`:''}</div><details class="mail-change-config"><summary>Alterar credenciais OAuth</summary><form data-form="mail-configure" class="mail-config-form"><label class="form-field"><span>Novo Client ID (opcional)</span><input type="text" name="clientId" autocomplete="off" spellcheck="false" maxlength="220" placeholder="Deixe vazio para manter o atual"></label><label class="form-field"><span>Client Secret</span><input type="password" name="clientSecret" placeholder="Informe o novo Client Secret" required autocomplete="new-password" spellcheck="false" maxlength="512"></label><button type="submit" class="button outline">Atualizar credenciais</button></form></details>`
       }      <p class="mail-setup-guide">No Google Cloud, ative a Gmail API, configure a tela de consentimento OAuth e crie um ID OAuth do tipo <strong>Aplicativo para computador</strong>. O Google gera um Client ID e um Client Secret para esse cliente. Informe os dois campos. O segredo fica protegido pelo armazenamento criptografado do Windows. Se o projeto estiver em modo de teste, inclua ${text(status.email || 'sua conta Gmail')} como usuário de teste.</p></section>`:`<div class="mail-connected-bar"><div><i class="mail-indicator is-on"></i> <span><strong>${text(status?.email || 'Gmail')}</strong> conectado</span>${pending?`<span class="mail-chip">${plural(pending,'aguardando envio','aguardando envio')}</span>`:''}${unread?`<span class="mail-chip is-blue">${plural(unread,'resposta nova','respostas novas')}</span>`:''}</div><button type="button" data-action="mail-disconnect" class="button subtle">Desconectar</button></div>
-      <section class="mail-layout ${thread?'has-thread':''}"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${plural(threads.length,'conversa','conversas')}</span>`}</div><div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="filter-bar mail-filters" role="group" aria-label="Filtrar conversas">${MAIL_FILTERS.map(([key,label])=>`<button type="button" class="filter ${filter===key?'selected':''}" aria-pressed="${filter===key}" data-action="mail-filter" data-filter="${key}">${label}</button>`).join('')}</div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':filter==='all'&&!state.mailSearch?'Sua caixa de entrada está vazia.':'Nenhuma conversa neste filtro.'}</div>`}</div></div>${conversation}</section>`}
+      <section class="mail-layout ${thread?'has-thread':''}"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${plural(threads.length,'conversa','conversas')}</span>`}</div>${state.mailLoading&&!threads.length?'<div class="list-skeleton" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i><i class="skel"></i></div>':''}<div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="filter-bar mail-filters" role="group" aria-label="Filtrar conversas">${MAIL_FILTERS.map(([key,label])=>`<button type="button" class="filter ${filter===key?'selected':''}" aria-pressed="${filter===key}" data-action="mail-filter" data-filter="${key}">${label}</button>`).join('')}</div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':filter==='all'&&!state.mailSearch?'Sua caixa de entrada está vazia.':'Nenhuma conversa neste filtro.'}</div>`}</div></div>${conversation}</section>`}
   `;
 }
 function tasksView(){
@@ -1406,7 +1407,7 @@ function tasksView(){
     ['Próximas',open.filter(t=>!t.due_date || t.due_date.slice(0,10)>today)],
     ['Concluídas',tasks.filter(t=>t.done)]
   ].filter(([,items,kind])=>kind!=='overdue'||items.length);
-  const quick=`<form data-form="task-quick" class="task-quick" autocomplete="off"><span class="task-quick-icon">${icon('plus',17)}</span><input name="title" id="task-quick-input" maxlength="200" required placeholder="Nova tarefa… (termine com &quot;hoje&quot; ou &quot;amanhã&quot; para dar um prazo)" aria-label="Adicionar tarefa rápida"><button type="submit" class="button primary">Adicionar</button></form>`;
+  const quick=`<form data-form="task-quick" class="task-quick" autocomplete="off"><span class="task-quick-icon">${icon('plus',17)}</span><input name="title" id="task-quick-input" maxlength="200" required placeholder="Nova tarefa… (termine com &quot;hoje&quot; ou &quot;amanhã&quot; para dar um prazo)" aria-label="Adicionar tarefa rápida"><button type="submit" class="button outline">Adicionar</button></form>`;
   return `${pageHeading('Tarefas','Seu ritmo, suas prioridades.',button('Nova tarefa','add-task'))}${quick}
     <div class="list-summary"><span><strong>${open.length}</strong> em aberto</span><span><strong>${tasks.length-open.length}</strong> concluídas</span></div>
     ${tasks.length?groups.map(([title,items,kind])=>`<section class="panel content-panel task-group ${kind==='overdue'?'is-overdue':''}">${cardHeading(title,note(`${items.length} ${items.length===1?'tarefa':'tarefas'}`))}<div class="task-list expanded">${items.length?items.map(t=>taskRow(t)).join(''):'<p class="task-group-empty">Nenhuma tarefa nesta seção.</p>'}</div></section>`).join(''):
@@ -1578,7 +1579,7 @@ function assistantMarkup(){
     <div class="assistant-chips">${assistantNextChips().map(q=>`<button type="button" class="assistant-chip" data-action="assistant-ask" data-value="${escapeHTML(q)}" ${a.busy?'disabled':''}>${assistantText(q)}</button>`).join('')}</div>
     <form class="assistant-form" data-form="assistant">
       <input id="assistant-question" name="question" type="text" maxlength="400" required autocomplete="off" aria-label="Sua pergunta sobre finanças" placeholder="Ex.: vale a pena colocar R$ 500 no Tesouro?" value="${escapeHTML(a.draft)}">
-      <button type="submit" class="button primary" ${a.busy?'disabled':''}>Perguntar</button>
+      <button type="submit" class="button outline" ${a.busy?'disabled':''}>Perguntar</button>
     </form>
   </section>`;
 }
@@ -1807,7 +1808,7 @@ function financeView(){
 }
 const formatBytes = v=>`${(Number(v||0)/1024**3).toLocaleString('pt-BR',{maximumFractionDigits:1})} GB`;
 const uptime = s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${h}h ${m}min`;};
-function pcView(){const p=state.pc;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
+function pcView(){const p=state.pc;if(!p)return `${pageHeading('Meu PC','Lendo as informações do Windows…')}<div class="list-skeleton" role="status" aria-label="Carregando"><i class="skel"></i><i class="skel"></i><i class="skel"></i></div>`;return `${pageHeading('Meu PC','Informações locais do Windows atualizadas enquanto você usa o painel.',button('Atualizar dados','refresh','refresh','button outline'))}<div class="pc-heading"><div class="pc-icon">${icon('monitor',30)}</div><div><h2>${text(p?.hostname||'Não identificado')}</h2><p>${p?.platform==='win32'?'Windows':text(p?.platform)} · ${text(p?.release)}</p></div><span class="pc-connected"><span></span>Conectado</span></div><div class="pc-stats"><section class="panel pc-stat"><div class="metric-icon">${icon('cpu',21)}</div><span>Uso da CPU</span><strong data-pc-value="detail-cpu">${p?.cpu_percent===null?'Calculando...':`${p?.cpu_percent??0}%`}</strong><progress data-pc-meter="detail-cpu" class="progress-meter" value="${p?.cpu_percent||0}" max="100" aria-label="Uso atual da CPU"></progress><small>${text(p?.cpu||'—')}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('activity',21)}</div><span>Memória RAM</span><strong data-pc-value="detail-memory">${p?.memory_percent??0}%</strong><progress data-pc-meter="detail-memory" class="progress-meter" value="${p?.memory_percent||0}" max="100" aria-label="Uso atual da RAM"></progress><small data-pc-value="detail-ram-usage">${formatBytes(p?.memory_used)} de ${formatBytes(p?.memory_total)}</small></section><section class="panel pc-stat"><div class="metric-icon">${icon('clock',21)}</div><span>Tempo ligado</span><strong class="pc-uptime" data-pc-value="detail-uptime">${uptime(p?.uptime||0)}</strong><progress class="progress-meter muted" value="100" max="100" aria-label="Indicador de tempo ligado"></progress><small>Desde a última inicialização do sistema</small></section></div><section class="panel pc-specs">${cardHeading('Detalhes do sistema')}<div class="spec-row"><span>Processador</span><strong>${text(p?.cpu)}</strong></div><div class="spec-row"><span>Processadores lógicos</span><strong>${p?.cores??'—'}</strong></div><div class="spec-row"><span>Memória total</span><strong>${formatBytes(p?.memory_total)}</strong></div><div class="spec-row"><span>Última atualização</span><strong data-pc-value="detail-updated">${fmtTime(p?.updated_at)}</strong></div></section><p class="help-text">Essas métricas são fornecidas pelo Windows e Node.js; o painel não altera configurações do PC.</p>`;}
 function shortcutsView(){const links=state.hub.shortcuts;return `${pageHeading('Atalhos','Seus links mais usados, reunidos num só lugar.',button('Adicionar atalho','add-shortcut'))}<div class="shortcut-grid">${links.length?links.map(s=>`<article class="shortcut-card"><div class="shortcut-symbol">${icon('link',24)}</div><div><h2>${text(s.label)}</h2><p>${text(new URL(s.url).hostname)}</p></div><div class="shortcut-actions"><a href="${escapeHTML(s.url)}" class="button outline" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',15)}</a><button class="quiet-icon" data-action="delete-shortcut" data-id="${s.id}" aria-label="Excluir atalho ${escapeHTML(s.label)}">${icon('trash',17)}</button></div></article>`).join(''):`<div class="panel">${empty('Nenhum atalho ainda','Adicione os sites e ferramentas que usa com frequência.','add-shortcut','Criar atalho')}</div>`}</div>`;}
 const PROVIDER_NAMES={google:'Google',github:'GitHub'};
 const BRAND_ICONS={
@@ -2004,7 +2005,9 @@ function toast(message,type='success',undo=null) {
 }
 let focusBeforeDialog=null;
 function closeDialog(){if(dialogBackdrop.hidden)return;dialogBackdrop.hidden=true;document.body.classList.remove('dialog-open');$('#dialog-body').innerHTML='';if(focusBeforeDialog?.isConnected)focusBeforeDialog.focus();focusBeforeDialog=null;}
-function openDialog(title,subtitle,html){focusBeforeDialog=document.activeElement;$('#dialog-title').textContent=title;$('#dialog-label').textContent=subtitle;$('#dialog-body').innerHTML=html;dialogBackdrop.hidden=false;document.body.classList.add('dialog-open');($('#dialog-body').querySelector('input:not([type=hidden]),textarea,button')||$('#close-dialog')).focus();}
+function openDialog(title,subtitle,html){focusBeforeDialog=document.activeElement;$('#dialog-title').textContent=title;$('#dialog-label').textContent=subtitle;$('#dialog-body').innerHTML=html;dialogBackdrop.hidden=false;document.body.classList.add('dialog-open');($('#dialog-body').querySelector('input:not([type=hidden]),textarea,button')||$('#close-dialog')).focus();window.kitoMotion?.carry($('#dialog-title'));window.kitoMotion?.grow($('#dialog'));}
+window.kitoMotion?.flingToClose($('#dialog'),$('.dialog-header'),closeDialog);
+let cancelledAt=0;
 function confirmKito(message) {
   return new Promise(resolve => {
     const previousFocus=document.activeElement;
@@ -2018,10 +2021,12 @@ function confirmKito(message) {
     </section>`;
     backdrop.querySelector('#kito-confirm-message').textContent=message;
     document.body.append(backdrop);
+    window.kitoMotion?.grow(backdrop.querySelector('.kito-confirm'));
     const buttons=[...backdrop.querySelectorAll('button')];
     const finish=confirmed=>{
       backdrop.removeEventListener('keydown',onKeydown);
       backdrop.remove();
+      if(!confirmed)cancelledAt=performance.now();
       if(previousFocus?.isConnected)previousFocus.focus();
       resolve(confirmed);
     };
@@ -2296,7 +2301,19 @@ function searchResultDialog(result,title='Resultado da busca'){
 function historyDialog(){const h=state.activity||{runs:[],events:[]};openDialog('Histórico de buscas','EXECUÇÕES',`<div class="history-block"><h3>Execuções recentes</h3>${h.runs.length?h.runs.map(r=>{const details=parseRunDetails(r);const kind=details?.trigger==='auto'?' · automática':'';const inner=`<span>${fmtTime(r.started_at)}</span><strong>${r.status==='completed'?'Concluída':r.status==='running'?'Em andamento':'Falhou'}${kind}</strong><small>${r.added} novas · ${r.found} encontradas</small>`;return details?`<button type="button" class="history-row is-clickable" data-action="run-details" data-id="${r.id}" aria-label="Ver detalhes da busca de ${fmtTime(r.started_at)}">${inner}${icon('chevron',14)}</button>`:`<div class="history-row">${inner}</div>`;}).join(''):'<p class="empty-small">Nenhuma execução registrada neste banco de dados.</p>'}</div><div class="history-block"><h3>Atividade das vagas</h3>${h.events.length?h.events.slice(0,12).map(r=>`<div class="history-row"><span>${fmtTime(r.created_at)}</span><strong>${text(r.type)}</strong><small>${text(r.detail)}</small></div>`).join(''):'<p class="empty-small">Sem atividades registradas.</p>'}</div>`);}
 
 async function mutate(action, id, payload={}){await api(`/api/${action}/${id}`,payload);await load();}
-async function withBusy(el, work){if(el?.disabled)return;try{if(el)el.disabled=true;await work();}catch(error){toast(error.message,'error');}finally{if(el)el.disabled=false;}}
+// O botão vira o próprio andamento e, no envio de formulário, a confirmação.
+async function withBusy(el, work){
+  if(el?.disabled)return;
+  const button=el?.matches?.('button')?el:null,started=performance.now();
+  let ok=false;
+  try{if(el)el.disabled=true;button?.classList.add('is-busy');await work();ok=true;}
+  catch(error){toast(error.message,'error');}
+  finally{
+    if(el)el.disabled=false;
+    button?.classList.remove('is-busy');
+    if(ok&&button?.type==='submit'&&button.isConnected&&cancelledAt<started){button.classList.add('is-done');setTimeout(()=>button.classList.remove('is-done'),900);}
+  }
+}
 let bankSyncInFlight=null;
 let lastBankSyncAttemptAt=0;
 const BANK_REFRESH_INTERVAL=60*60*1000;
@@ -2307,10 +2324,12 @@ function connectedBanks(){
 async function syncBanks({automatic=false}={}){
   if(bankSyncInFlight)return bankSyncInFlight;
   lastBankSyncAttemptAt=Date.now();
+  let stopPhases;
   bankSyncInFlight=(async()=>{
     try{
-      $('#footer-sync').textContent='Sincronizando contas bancárias…';
+      stopPhases=window.kitoMotion?.phases($('#footer-sync'),['Pedindo atualização aos bancos…','Aguardando os bancos e importando os lançamentos…'],5000);
       const result=await api('/api/banking/sync',{});
+      stopPhases?.();
       state.bankSyncError=result.failures.length?`${result.failures.length} conexão(ões) com erro.`:null;
       await load({silent:automatic,forceRender:true});
       if(!automatic){
@@ -2550,7 +2569,7 @@ document.addEventListener('click',async event=>{
   });
   if(action==='delete-space-item')return withBusy(target,async()=>{
     if(!await confirmKito('Excluir este bloco?'))return;
-    await api(`/api/spaces/${target.dataset.space}/items/${id}/delete`,{});await load();toast('Bloco excluído.');
+    await api(`/api/spaces/${target.dataset.space}/items/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.space-block, article, li'));await load();toast('Bloco excluído.');
   });
   if(action==='history')return historyDialog();
   if(action==='run-details')return runDetailsDialog(target.dataset.id);
@@ -2563,7 +2582,8 @@ document.addEventListener('click',async event=>{
     if(target.disabled)return;
     target.disabled=true;target.classList.add('is-busy');
     const label=target.querySelector('span');const original=label?.textContent;
-    if(label)label.textContent='Buscando...';
+    // Etapas na ordem em que a busca as percorre.
+    const stopPhases=window.kitoMotion?.phases(label,['Consultando fontes…','Fazendo a triagem…','Conferindo páginas…'],6000);
     try{
       const result=await api('/api/opportunities/search',{});
       state.lastSearch=result;
@@ -2579,6 +2599,7 @@ document.addEventListener('click',async event=>{
         }
       }else toast(error.message,'error');
     }finally{
+      stopPhases?.();
       const current=main.querySelector('[data-action="search-new-jobs"]');
       for(const el of new Set([target,current]))if(el){el.disabled=false;el.classList.remove('is-busy');const span=el.querySelector('span');if(span&&original)span.textContent=original;}
     }
@@ -2697,7 +2718,7 @@ document.addEventListener('click',async event=>{
     closeDialog();await load();
   });
   if(action==='packet-job')return withBusy(target,async()=>{const r=await api(`/api/opportunities/${$('#dialog').dataset.jobId}/packet`,{});toast(`Pacote salvo em: ${r.item.folder}`);});
-  if(action.startsWith('delete-'))return withBusy(target,async()=>{if(!await confirmKito('Excluir este registro?'))return;const module=({ 'delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await load();toast('Registro excluído.');});
+  if(action.startsWith('delete-'))return withBusy(target,async()=>{if(!await confirmKito('Excluir este registro?'))return;const module=({ 'delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.task-row, .transaction-row, .shortcut-card, article, li'));await load();toast('Registro excluído.');});
 });
 document.addEventListener('change',async e=>{
   if(e.target.id==='job-sort'){
@@ -2737,14 +2758,22 @@ document.addEventListener('change',async e=>{
     }
   });
   if(t.dataset.action==='toggle-task'||t.dataset.action==='toggle-routine'){
+    // Resposta na hora (limite de Doherty); volta atrás se não der para salvar.
+    const row=t.closest('.task-row');
+    row?.classList.toggle('completed',t.checked);
+    if(t.checked)window.kitoMotion?.pop(t);
     await withBusy(t,async()=>{
       const module=t.dataset.action==='toggle-task'?'tasks':'routines';
       const id=t.dataset.id;
       const done=t.checked;
-      await api(`/api/${module}/${id}/toggle`,module==='tasks'?{done}:{done,day:localDay()});
+      try{await api(`/api/${module}/${id}/toggle`,module==='tasks'?{done}:{done,day:localDay()});}
+      catch(error){t.checked=!done;row?.classList.toggle('completed',!done);throw error;}
       await load();
+      // Pico e fim: fechar o dia merece uma confirmação própria, sem festa.
+      const finished=done&&(state.hub[module]||[]).length>0&&state.hub[module].every(item=>item.done);
+      if(finished&&module==='routines')toast('Rotina de hoje completa.');
       if(module==='tasks'){
-        toast(done?'Tarefa concluída.':'Tarefa reaberta.','success',{
+        toast(finished?'Tudo feito por hoje.':done?'Tarefa concluída.':'Tarefa reaberta.','success',{
           label:'Desfazer',
           onClick:async()=>{
             try {await api(`/api/tasks/${id}/toggle`,{done:!done});await load();toast('Alteração desfeita.');}

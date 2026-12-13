@@ -572,6 +572,20 @@ async function main() {
       const overflow=await mobilePage.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth+1);
       assert.equal(overflow,false,`Overflow horizontal em ${width}px`);
     }
+    // Movimento: atualizar sem mudança não anima, e cada página tem uma só ação principal.
+    await page.setViewportSize({width:1440,height:900});
+    for (const view of ['overview','tasks','routine','vagas','finance','shortcuts','spaces','pc']) {
+      await go(page, view);
+      await delay(900);
+      const result = await page.evaluate(async () => {
+        await load({forceRender:true});
+        const rows = [...document.querySelectorAll('main .task-row, main .job-list-item, main .transaction-row, main .list-row')];
+        const primary = [...document.querySelectorAll('main .button.primary')].filter(el => el.offsetParent);
+        return {animating: rows.filter(row => row.getAnimations().length).length, primary: primary.map(el => el.textContent.trim())};
+      });
+      assert.equal(result.animating, 0, `${view}: linhas animaram sem mudança`);
+      assert.ok(result.primary.length <= 1, `${view}: mais de uma ação principal (${result.primary.join(' | ')})`);
+    }
     assert.deepEqual(errors, [], 'Erros de console/browser');
     await mobile.close();
     await desktop.close();

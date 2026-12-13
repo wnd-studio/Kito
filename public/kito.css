@@ -1332,7 +1332,7 @@ body.dialog-open { overflow: hidden; }
   -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
   font-size: 13.5px; font-weight: 500; box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
   opacity: 0; pointer-events: none; transform: translate(-50%, 16px);
-  transition: opacity 200ms ease, transform 260ms var(--ease-out);
+  transition: opacity 200ms ease, transform 360ms cubic-bezier(.34, 1.5, .5, 1);
 }
 .toast.visible { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
 .toast[data-type="error"] { background: color-mix(in srgb, var(--red-text) 94%, #000); color: #fff; }
@@ -1820,7 +1820,7 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 .hoje-tip-actions { display: flex; flex: none; gap: 4px; align-items: center; }
 .hoje-tip-actions .button { min-height: 32px; padding: 0 12px; font-size: 13px; }
 @media (max-width: 900px) { .hoje-tip { flex-wrap: wrap; } .hoje-tip p { flex-basis: calc(100% - 40px); } .hoje-tip-actions { margin-left: 30px; flex-wrap: wrap; } }
-@media (prefers-reduced-motion: no-preference) { .hoje-tip { animation: tip-in 360ms var(--ease-out) 380ms backwards; } }
+@media (prefers-reduced-motion: no-preference) { .hoje-enter .hoje-tip { animation: tip-in 360ms var(--ease-out) 380ms backwards; } }
 @keyframes tip-in { from { opacity: 0; transform: translateY(-6px); } }
 
 /* Lista de vagas: ordenação, contagem nos filtros e marca "Nova" */
@@ -1896,3 +1896,42 @@ html:has(.login-gate[open]) { overflow: hidden; }
 .gate-buttons { display: grid; justify-items: stretch; gap: 10px; width: 100%; margin-top: 10px; }
 .gate-error { color: var(--red-text) !important; }
 .gate-skip { min-height: 36px; border: 0; background: none; color: var(--label-3); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+/* ───────────── Movimento (ver motion.js) ───────────── */
+.motion-ghost { position: fixed; z-index: 120; pointer-events: none; white-space: nowrap; transform-origin: top left; color: var(--label); }
+.boot-skeleton, .list-skeleton { display: grid; gap: 12px; }
+.boot-skeleton .skel { display: block; height: 84px; border-radius: 14px; }
+.boot-skeleton > .skel:first-child { height: 30px; width: 180px; border-radius: 8px; }
+.boot-skeleton > .skel:nth-child(2) { height: 14px; width: 260px; border-radius: 6px; }
+.boot-skeleton > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.boot-skeleton > .skel:last-child { height: 220px; }
+.list-skeleton .skel { display: block; height: 52px; border-radius: 10px; }
+.mail-inbox .list-skeleton { padding: 0 12px 12px; }
+
+/* Esmagar e esticar: o botão cede ao toque e volta com mola. */
+.button { transition: transform 260ms cubic-bezier(.34, 1.6, .5, 1), background-color 140ms ease, box-shadow 140ms ease; }
+.button:active:not(:disabled) { transform: scale(.97, .94); transition-duration: 60ms; }
+.task-row:active, .job-list-item:active { scale: .995; }
+
+/* Metamorfose: o botão vira o andamento e depois a confirmação. */
+.button.is-busy > svg, .button.is-done > svg { display: none; }
+.button.is-busy::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: 0; animation: motion-spin 700ms linear infinite, motion-show 120ms 150ms forwards; }
+.button.is-done::before { content: ""; width: 6px; height: 11px; margin: 0 4px 3px 2px; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); animation: motion-check 240ms cubic-bezier(.34, 1.6, .5, 1); }
+@keyframes motion-spin { to { transform: rotate(360deg); } }
+@keyframes motion-show { to { opacity: 1; } }
+@keyframes motion-check { from { transform: rotate(45deg) scale(0); } }
+
+/* Lei de Fitts: alvo maior que o desenho. */
+.quiet-icon, .icon-button { position: relative; }
+.quiet-icon::after, .icon-button::after { content: ""; position: absolute; inset: -6px; }
+.task-label { min-height: 44px; }
+
+/* Efeito Von Restorff: o que está atrasado se destaca do resto. */
+.task-row.task-overdue { box-shadow: inset 3px 0 0 var(--red); }
+
+/* Rolagem com encaixe nas faixas horizontais. */
+.section-nav, .notif-tabs, .mail-filters { scroll-snap-type: x proximity; }
+.section-nav > *, .notif-tabs > *, .mail-filters > * { scroll-snap-align: start; }
+
+@media (max-width: 740px) { .dialog-header { touch-action: none; cursor: grab; } }
+@media (prefers-reduced-motion: reduce) { .button.is-busy::before { animation: motion-show 1ms 150ms forwards !important; } }
