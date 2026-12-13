@@ -322,6 +322,9 @@ test('aprovada na fila pode ir pelo próprio e-mail; envio já reservado não', 
   assert.notEqual((await post(`/api/opportunities/${claimed}/applied`)).status, 200);
   core.transition(claimed, 'needs_action', 'teste');
   assert.notEqual((await post(`/api/opportunities/${claimed}/applied`)).status, 200, 'envio incerto não é marcado à mão');
+  const listed = (await (await fetch(base + '/api/opportunities')).json()).items;
+  assert.equal(listed.find(item => item.id === claimed).manual_mail, false, 'sem mensagem pronta para envio já tentado');
+  assert.equal(listed.find(item => item.id === queued).manual_mail, true);
   fake.authorized = true;
   await post('/api/mail/sync');
   assert.equal(fake.sends, sendsBefore);

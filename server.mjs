@@ -200,7 +200,9 @@ function presentOpportunity(item) {
     // Idioma do anúncio e da apresentação, para sugerir a troca no detalhe da vaga.
     job_language: looksEnglish(`${item.title} ${item.description || item.requirements || ''}`) ? 'en' : 'pt',
     letter_language: looksEnglish(item.cover_letter) ? 'en' : 'pt',
-    requires_recipient_confirmation: requiresConfirmation };
+    requires_recipient_confirmation: requiresConfirmation,
+    // Só oferece a mensagem pronta se o Kito nunca reservou um envio (senão pode duplicar).
+    manual_mail: item.channel==='email' && !item.outgoing_message_id };
 }
 const MANUAL_MAIL = 'Envio pelo seu e-mail autorizado. Abra a mensagem, anexe o currículo e envie.';
 const server=http.createServer(async(req,res)=>{
@@ -422,7 +424,7 @@ const server=http.createServer(async(req,res)=>{
             }
             // Quem configurou o Gmail no Kito continua com a fila; os demais enviam pelo próprio e-mail.
             if(gmail?.status().configured)return json(res,200,{ok:true,item:result,message:'Aprovada. Conecte o Gmail em Correio para enviar automaticamente.'});
-            return json(res,200,{ok:true,item:transition(id,'needs_action',MANUAL_MAIL),message:'Aprovada. Abra a mensagem no seu e-mail, anexe o currículo e envie.'});
+            return json(res,200,{ok:true,item:presentOpportunity(transition(id,'needs_action',MANUAL_MAIL)),message:'Aprovada. Abra a mensagem no seu e-mail, anexe o currículo e envie.'});
           }
           return json(res,200,{ok:true,item:transition(id,'needs_action','Inscrição externa autorizada. Abra o link da vaga e finalize o formulário.'),
             message:'Aprovada. Abra a página de inscrição para concluir.'});
