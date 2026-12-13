@@ -2261,6 +2261,7 @@ async function followUpDialog(id){
   try{draft=await api(`/api/opportunities/${encodeURIComponent(id)}/follow-up`);}
   catch(error){return toast(error.message,'error');}
   const own=!draft.gmail&&j.channel==='email'&&j.recipient;
+  state.followSubject=draft.subject||'';
   const via=own?'Abra no seu e-mail, envie e marque como cobrada.':draft.gmail?'Vai como resposta na conversa com a empresa no seu Gmail.':draft.threadId?'Conecte o Gmail em Correio para enviar daqui, ou copie o texto.':'Esta candidatura foi feita pelo site. Copie o texto e envie pelo canal da vaga (e-mail do recrutador, LinkedIn ou formulário).';
   const actions=draft.gmail
     ?`<button type="button" class="button outline" data-action="record-follow-up" data-id="${j.id}">Já cobrei por outro canal</button><button type="button" class="button primary" data-action="send-follow-up" data-id="${j.id}">${icon('mail',16)} Enviar pelo Gmail</button>`
@@ -2697,7 +2698,7 @@ document.addEventListener('click',async event=>{
     const j=state.jobs.find(job=>job.id===target.dataset.id);if(!j)return;
     const follow=target.dataset.kind==='follow';
     const body=(follow?$('#follow-up-message').value:j.cover_letter||'').trim();
-    const subject=follow?`Re: ${j.subject||j.title}`:j.subject||j.title;
+    const subject=(follow&&state.followSubject)||j.subject||j.title;
     navigator.clipboard.writeText(body).catch(()=>{});
     window.open(composeUrl(target.dataset.provider,j.recipient,subject,body),'_blank','noopener,noreferrer');
     return toast('Abri no seu e-mail. O texto também foi copiado: se faltar, cole com Ctrl+V.');

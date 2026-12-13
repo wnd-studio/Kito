@@ -811,6 +811,7 @@ button.history-row > svg { width: 14px; height: 14px; color: var(--label-3); }
 .mail-connect-actions { display: flex; gap: 8px; margin-bottom: 14px; }
 .mail-change-config { margin-top: 6px; }
 .compose-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.follow-up-dialog .compose-buttons { margin-top: 14px; padding-top: 14px; border-top: .5px solid var(--separator); }
 .job-email-steps { display: grid; gap: 10px; margin: 14px 0; }
 .job-email-steps p { margin: 0; }
 .mail-change-config summary { cursor: pointer; color: var(--accent-text); font-size: 13px; font-weight: 500; margin-bottom: 12px; }
