@@ -1712,10 +1712,6 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 .week-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 8px; border-left: 3px solid var(--accent); color: var(--label); font-size: 12.5px; line-height: 1.35; }
 .week-item.bill { border-left-color: var(--orange, #ff9f0a); }
 .hoje-money { display: flex; flex-direction: column; }
-.hoje-welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px 0; text-align: center; }
-.hoje-welcome img { width: 84px; height: auto; padding: 18px 12px; border-radius: 20px; background: #1c1c1e; }
-.hoje-welcome h3 { margin: 0; font-size: 20px; }
-.hoje-welcome p { max-width: 46ch; margin: 0 0 4px; color: var(--label-2); font-size: 14px; }
 .hoje-note { margin: -2px 0 6px; color: var(--label-2); font-size: 12.5px; }
 .hoje-links ul { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; }
 .hoje-links li a { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: var(--r-md); background: var(--surface-2); color: var(--label); font-size: 13.5px; font-weight: 600; text-decoration: none; }
@@ -1962,3 +1958,13 @@ html:has(.login-gate[open]) { overflow: hidden; }
 .statement-invert { display: flex; align-items: center; gap: 8px; }
 .bank-advanced { margin-top: 12px; }
 .bank-advanced .bank-hero-actions { margin-top: 12px; justify-content: flex-start; }
+
+/* Primeiro uso: respiros e estados vazios */
+.gate-skip-main { width: 100%; margin-top: 16px; }
+.onb-cards { margin-top: 16px; }
+.finance-start { display: grid; gap: 12px; padding: 24px; max-width: 760px; }
+.finance-start p { margin: 0; color: var(--label-2); max-width: 62ch; }
+.hoje-money.is-empty { grid-row: auto; }
+.search-sources-wrap .search-diagnostics { margin-top: 10px; }
+@media (max-height: 780px) { .onb-routine { min-height: 42px; padding-top: 2px; padding-bottom: 2px; } }
+.job-form > .split-actions { position: sticky; bottom: -22px; z-index: 1; margin: 0 -22px; padding: 10px 22px; background: var(--surface-raised); border-top: .5px solid var(--separator); }

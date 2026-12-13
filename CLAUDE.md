@@ -67,6 +67,7 @@ Histórico das pastas: `Desktop\Vagas` foi onde o projeto começou e ainda tem d
 ## Invariantes de segurança (não quebrar)
 
 - **Candidatura só é enviada após aprovação individual** (`decide` → `approved`). Nenhuma automação aprova.
+- Apresentação com o lembrete entre colchetes (`coverLetter` sem resumo) não pode ser aprovada: `decide` recusa e a tela seleciona o trecho (`LETTER_GAP`).
 - Cobrança de retorno também nunca é enviada sozinha: o aviso só sugere; o usuário revisa o texto e clica para enviar.
 - Envio de candidatura: `claimSubmission` reserva o registro (`submitting`) com um Message-ID antes do `send`. Falha ambígua vira "incerta" e é conciliada por Message-ID (`reconcileSentEmails`), **nunca** reenviada automaticamente.
 - `gmail.request` não repete `POST /messages/send` após 401.

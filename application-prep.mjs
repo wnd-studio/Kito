@@ -21,7 +21,7 @@ export function coverLetter(item, { portfolio = '', profileSummary = '', profile
   return {
     language: 'pt',
     subject: `Candidatura — ${title}`,
-    cover_letter: `Olá, equipe da ${company}.\n\nTenho interesse na oportunidade de ${title}. ${summary}\n\n${portfolioLink ? `Meu portfólio está em ${portfolioLink}.\n\n` : ''}Fico à disposição para conversar.\n\nObrigado pela atenção.${signature ? `\n\n${signature}` : ''}`
+    cover_letter: `Olá, equipe da ${company}.\n\nTenho interesse na oportunidade de ${title.replace(/\.+$/, '')}. ${summary}\n\n${portfolioLink ? `Meu portfólio está em ${portfolioLink}.\n\n` : ''}Fico à disposição para conversar.\n\nObrigado pela atenção.${signature ? `\n\n${signature}` : ''}`
   };
 }
 

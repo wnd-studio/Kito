@@ -133,7 +133,7 @@ async function checkHeader(page, width) {
     await reopened.locator('[data-action="add-bank-credentials"]').click();
     await reopened.locator('[data-action="clear-bank-credentials"]').click();
     await reopened.locator('.kito-confirm [data-confirm="accept"]').click();
-    await reopened.locator('.finance-banks .finance-section-heading p').getByText('Baixe o extrato', { exact: false }).waitFor();
+    await reopened.locator('.finance-start').waitFor();
     assert.equal(existsSync(encryptedPath), false, 'Arquivo de credenciais não foi excluído');
     console.log('PASSOU: controles da janela, persistência, redimensionamento e zoom real de 200% sem cortes.');
   } finally {

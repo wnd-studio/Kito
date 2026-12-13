@@ -606,14 +606,21 @@ function companyTile(name,{size=''}={}){
   let hash=0;for(const ch of label.toLocaleLowerCase('pt-BR'))hash=(hash*31+ch.codePointAt(0))>>>0;
   return `<span class="icon-tile company-tile ${toneClass(COMPANY_TONES[hash%COMPANY_TONES.length])}${size?` ${size}`:''}" aria-hidden="true">${escapeHTML(label.slice(0,1).toLocaleUpperCase('pt-BR'))}</span>`;
 }
+// Algumas fontes listam dezenas de países; na lista basta saber se o Brasil está entre eles.
+function shortPlace(value){
+  const full=String(value||''),parts=full.split(',').map(part=>part.trim());
+  if(parts.length<=3)return full;
+  const cut=parts[0].lastIndexOf('·'),prefix=cut<0?'':`${parts[0].slice(0,cut+1)} `;
+  return `${prefix}${/\bbra[sz]il\b/i.test(full)?'Brasil':parts[0].slice(cut+1).trim()} e outros países`;
+}
 function jobRow(j,compact=false){
   const score=Number.isInteger(j.match_score)?j.match_score:null;
   const highlights=compact?[]:jobHighlights(j).slice(0,3);
-  const place=j.location||j.contract_type;
+  const place=shortPlace(j.location)||j.contract_type;
   const meta=`${text(j.company)}${place?`<span class="middle-dot">·</span>${escapeHTML(place)}`:''}${!compact&&j.source?`<span class="middle-dot">·</span>${escapeHTML(j.source)}`:''}${compact&&score!==null?`<span class="job-match"><span class="middle-dot">·</span>${score}/100 aderência</span>`:''}`;
   const chipsMarkup=highlights.length?`<span class="job-highlights">${highlights.map(h=>`<span class="job-highlight">${escapeHTML(h)}</span>`).join('')}</span>`:'';
   const scoreMarkup=!compact&&score!==null?`<span class="job-score ${toneClass(scoreTone(score))}" title="Aderência estimada">${ringMeter(score,{tone:scoreTone(score),size:28,stroke:3.5,label:`${score} de 100`})}<span>${score}/100 aderência</span></span>`:'';
-  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}${!compact&&isNewJob(j)?'<em class="job-new">Nova</em>':''}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${statusBadge(j.status,j.stage)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
+  return `<button class="job-row ${compact?'job-compact':''}" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}${!compact&&isNewJob(j)?'<em class="job-new">Nova</em>':''}</strong><small>${meta}</small>${chipsMarkup}${compact?'':`<small class="job-added">Adicionada em ${fmtJobAdded(j.created_at)}</small>`}</span>${scoreMarkup}${!compact&&j.status==='pending_review'?'<span></span>':statusBadge(j.status,j.stage)}<span class="job-arrow">${icon('chevron',17)}</span></button>`;
 }
 function taskRow(t,compact=false){const overdue=!t.done&&t.due_date&&t.due_date.slice(0,10)<localDay();return `<div class="task-row ${t.done?'completed':''} ${overdue?'task-overdue':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-task" data-id="${t.id}" ${t.done?'checked':''}><span class="task-line"><strong>${text(t.title)}</strong><small>${overdue?'Atrasada · ':''}${t.due_date?fmtDate(t.due_date):'Sem prazo'}${t.priority==='high'?' · Prioridade alta':''}</small></span></label>${compact?'':`<button data-action="delete-task" data-id="${t.id}" class="quiet-icon" aria-label="Excluir tarefa ${escapeHTML(t.title)}" title="Excluir tarefa">${icon('trash',16)}</button>`}</div>`;}
 function routineRow(r,compact=false){return `<div class="task-row ${r.done?'completed':''}"><label class="task-label"><input class="custom-check" type="checkbox" data-action="toggle-routine" data-id="${r.id}" ${r.done?'checked':''}><span class="task-line"><strong>${text(r.title)}</strong><small>${r.time||'Sem horário'}</small></span></label>${compact?'':`<button data-action="delete-routine" data-id="${r.id}" class="quiet-icon" aria-label="Excluir ${escapeHTML(r.title)}" title="Excluir atividade">${icon('trash',16)}</button>`}</div>`;}
@@ -841,9 +848,7 @@ function hojeMoney(){
   const untouched=!finances.income&&!finances.expense&&!series?.total&&!series?.previous.at(-1);
   if(untouched)return `<section class="panel hoje-money finance-panel is-empty">
     <div class="hoje-head"><h2>Dinheiro em ${escapeHTML(monthName(month))}</h2>${sectionLink('finance','Finanças')}</div>
-    <div class="hoje-welcome"><img src="/kito-mark.png" alt=""><h3>Seu mês começa aqui</h3>
-      <p>Registre um gasto ou uma entrada, ou importe o extrato em Finanças. O gráfico do mês aparece neste espaço.</p>
-      ${button('Novo lançamento','add-finance')}</div></section>`;
+    <div class="hoje-empty"><p>Registre um gasto ou importe o extrato do banco em Finanças. O gráfico do mês aparece aqui.</p>${button('Novo lançamento','add-finance','plus','button outline')}</div></section>`;
   let spentNote='';
   if(series?.previous.length&&!hideBalances){
     const same=series.previous[Math.min(series.current.length,series.previous.length)-1];
@@ -917,7 +922,7 @@ function hojeJobs(){
     <div class="hoje-head"><h2>Vagas novas para você</h2>${sectionLink('vagas','Vagas')}</div>
     ${state.hub.automation?.daily_search&&lastSearchText(state.hub.automation.last_search)?`<p class="hoje-note">${escapeHTML(lastSearchText(state.hub.automation.last_search))}</p>`:''}
     ${pending.length?`<div class="job-list">${pending.map(j=>`<button type="button" class="job-row job-compact" data-action="job-detail" data-id="${j.id}">${companyTile(j.company)}<span class="job-name"><strong>${text(j.title)}</strong><small>${text(j.company)}</small></span>${Number.isInteger(j.match_score)?`<span class="hoje-score ${toneClass(scoreTone(j.match_score))}" title="Aderência estimada">${j.match_score}/100</span>`:''}</button>`).join('')}</div>`
-    :state.jobs.length?'<div class="hoje-empty"><p>Nenhuma vaga esperando revisão.</p></div>':`<div class="hoje-empty"><p>Salve uma vaga pelo link do anúncio para acompanhar a candidatura.</p>${button('Adicionar vaga','add-job','plus','button outline')}</div>`}
+    :state.jobs.length?'<div class="hoje-empty"><p>Nenhuma vaga esperando revisão.</p></div>':!state.hub.job_preferences?.keywords?`<div class="hoje-empty"><p>Conte o que você procura e o Kito busca vagas para você.</p>${button('Responder perguntas','restart-onboarding','spark','button outline')}</div>`:`<div class="hoje-empty"><p>Salve uma vaga pelo link do anúncio para acompanhar a candidatura.</p>${button('Adicionar vaga','add-job','plus','button outline')}</div>`}
   </section>`;
 }
 function hojeMail(){
@@ -1017,19 +1022,23 @@ function jobSort(){const saved=state.jobSort||localStorage.getItem('kito.jobSort
 const isNewJob=j=>j.status==='pending_review'&&Date.now()-(Date.parse(j.created_at)||0)<86400000;
 function filteredJobs(){
   const query=state.jobSearch.trim().toLocaleLowerCase('pt-BR');
-  const recent=(a,b)=>(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0);
-  const byScore=(a,b)=>(Number.isInteger(b.match_score)?b.match_score:-1)-(Number.isInteger(a.match_score)?a.match_score:-1)||recent(a,b);
+  const time=j=>Date.parse(j.created_at)||0,score=j=>Number.isInteger(j.match_score)?j.match_score:-1;
+  const day=j=>new Date(time(j)).setHours(0,0,0,0);
+  // Entre as que chegaram no mesmo dia, as que mais combinam vêm primeiro.
+  const recent=(a,b)=>day(b)-day(a)||score(b)-score(a)||time(b)-time(a);
+  const byScore=(a,b)=>score(b)-score(a)||time(b)-time(a);
   return state.jobs.filter(j=>jobMatchesFilter(j,state.jobFilter)&&`${j.company||''} ${j.title||''} ${j.source||''} ${j.requirements||''}`.toLocaleLowerCase('pt-BR').includes(query))
     .sort(jobSort()==='score'?byScore:recent);
 }
 function jobResultsMarkup(jobs){
+  if(!jobs.length&&state.searching)return `<div class="empty-state" role="status"><span class="empty-art">${icon('search',24)}</span><h3>Procurando vagas para você…</h3><p>Costuma levar menos de um minuto. Pode continuar usando o Kito.</p></div>`;
   return jobs.length?jobs.map(j=>{
     const actions=[];
     if(['pending_review','approved','needs_action','failed'].includes(j.status))actions.push(`<button type="button" role="menuitem" data-action="reject-job" data-id="${j.id}">${icon('close',15)}<span>Descartar vaga</span></button>`);
     if(!['submitting','submitted'].includes(j.status))actions.push(`<button type="button" role="menuitem" class="is-destructive" data-action="delete-job" data-id="${j.id}">${icon('trash',15)}<span>Excluir do histórico</span></button>`);
     const menu=actions.length?`<details class="row-menu"><summary class="quiet-icon" aria-label="Mais ações para ${escapeHTML(j.title)}" title="Mais ações">${icon('dots',17)}</summary><div class="row-menu-pop" role="menu">${actions.join('')}</div></details>`:'';
     return `<div class="job-list-item">${jobRow(j)}<div class="job-list-actions">${menu}</div></div>`;
-  }).join(''):empty('Nenhuma vaga encontrada',state.jobs.length?'Tente outro filtro ou termo de busca.':'Adicione uma oportunidade pelo link do anúncio ou configure seus critérios de busca.','add-job','Adicionar vaga');
+  }).join(''):empty('Nenhuma vaga encontrada',state.jobs.length?'Tente outro filtro ou termo de busca.':'Use “Buscar vagas” ou adicione uma pelo link do anúncio.','add-job','Adicionar vaga');
 }
 function updateJobResults(){
   const table=main.querySelector('.job-table');
@@ -1412,9 +1421,9 @@ function tasksView(){
   ].filter(([title,items,kind])=>items.length||(kind!=='overdue'&&title!=='Concluídas'));
   const quick=`<form data-form="task-quick" class="task-quick" autocomplete="off"><span class="task-quick-icon">${icon('plus',17)}</span><input name="title" id="task-quick-input" maxlength="200" required placeholder="Nova tarefa… (termine com &quot;hoje&quot; ou &quot;amanhã&quot; para dar um prazo)" aria-label="Adicionar tarefa rápida"><button type="submit" class="button outline">Adicionar</button></form>`;
   return `${pageHeading('Tarefas','Seu ritmo, suas prioridades.',button('Nova tarefa','add-task'))}${quick}
-    <div class="list-summary"><span><strong>${open.length}</strong> em aberto</span><span><strong>${tasks.length-open.length}</strong> concluídas</span></div>
+    ${tasks.length?`<div class="list-summary"><span><strong>${open.length}</strong> em aberto</span><span><strong>${tasks.length-open.length}</strong> concluídas</span></div>`:''}
     ${tasks.length?groups.map(([title,items,kind])=>`<section class="panel content-panel task-group ${kind==='overdue'?'is-overdue':''}">${cardHeading(title,note(`${items.length} ${items.length===1?'tarefa':'tarefas'}`))}<div class="task-list expanded">${items.length?items.map(t=>taskRow(t)).join(''):'<p class="task-group-empty">Nenhuma tarefa nesta seção.</p>'}</div></section>`).join(''):
-      `<section class="panel content-panel">${empty('Tudo livre por aqui','Crie uma tarefa para começar a organizar seu dia.','add-task','Criar primeira tarefa')}</section>`}`;
+      `<section class="panel content-panel">${empty('Tudo livre por aqui','Escreva a primeira tarefa no campo acima.')}</section>`}`;
 }
 function routineView(){const rs=state.hub.routines,done=rs.filter(r=>r.done).length;return `${pageHeading('Rotina','Marque suas atividades conforme o dia acontece.',button('Nova atividade','add-routine'))}<section class="routine-summary"><div><span>Hoje, ${fmtDate(localDay())}</span><strong>${rs.length?`${done} / ${rs.length}`:'—'}</strong><p>${rs.length?'atividades concluídas':'Sua rotina começa aqui'}</p></div><div class="routine-graphic"><progress class="progress-meter" value="${percent(done,rs.length)}" max="100" aria-label="Progresso da rotina de hoje"></progress><span>${percent(done,rs.length)}% do dia</span></div></section><section class="panel content-panel">${cardHeading('Atividades de hoje',note(state.hub.automation?.routine_reminders&&rs.some(r=>r.time)?'Reinicia a cada dia · lembretes no Windows ligados':'Reinicia a cada dia'))}<div class="task-list expanded">${rs.length?rs.map(r=>routineRow(r)).join(''):empty('Ainda sem rotina','Adicione atividades com horários para acompanhar diariamente.','add-routine','Adicionar atividade')}</div></section>`;}
 function transactionRow(t){return `<div class="transaction-row">${t.type==='income'?iconTile('income','green',{round:true}):categoryTile(t.category,{round:true})}<div class="transaction-name"><strong>${text(t.description)}</strong><small>${text(t.category)} · ${fmtDate(t.occurred_on)}</small></div><strong class="transaction-value ${t.type}">${t.type==='income'?'+':'−'} ${displayMoney(t.amount_cents)}</strong><button class="quiet-icon" aria-label="Excluir lançamento ${escapeHTML(t.description)}" data-action="delete-transaction" data-id="${t.id}">${icon('trash',16)}</button></div>`;}
@@ -1804,6 +1813,15 @@ function financeView(){
       </article>`).join('')}</div>`:''}
       ${bankMovements}`}
   </section>`;
+  // Primeira vez: em vez de vários quadros zerados, só o que dá para fazer.
+  if(!state.hub.transactions?.length&&!configured&&!connected&&!(ov.transactions||[]).length&&!bills.bills.length&&!budgets.length){
+    return `${pageHeading('Finanças','Quanto entrou, quanto saiu e para onde foi o seu dinheiro.',`<div class="page-actions">${button('Novo lançamento','add-finance')}</div>`)}
+    <section class="panel finance-start"><h2>Comece por aqui</h2>
+      <p>Importe o extrato que você baixa no app ou site do banco (OFX ou CSV), ou registre um gasto à mão. O resumo do mês aparece assim que houver o primeiro lançamento. Antes de gravar, o Kito mostra o que vai entrar.</p>
+      <div class="bank-hero-actions">${button('Importar extrato','import-statement','download','button outline')}${button('Adicionar conta a pagar','add-finance-bill','plus','button outline')}${button('Definir orçamento','add-budget','target','button outline')}</div>
+      <details class="mail-change-config mail-advanced bank-advanced" ${state.bankAdvanced?'open':''}><summary>Avançado: conectar o banco pelo Pluggy (Open Finance)</summary>${pluggySteps}${bankActions}</details>
+    </section>`;
+  }
   return `${heading}${toolbar}${alerts.join('')}${summary}
     <div class="finance-grid">
       <div class="finance-col">${where}${budgetsMarkup}</div>
@@ -1836,10 +1854,10 @@ function drawLoginGate(){
   const waiting=state.cloudBusy;
   loginGate.innerHTML=`<div class="gate-bar"><button type="button" data-gate="minimize" aria-label="Minimizar">&#8211;</button><button type="button" data-gate="close" aria-label="Fechar">&#10005;</button></div><div class="gate-card"><div class="gate-mark" aria-hidden="true"><img src="/kito-mark.png" alt=""></div>
     <h1 id="gate-title" tabindex="-1" autofocus>Entre no Kito</h1>
-    <p>${waiting?`Termine o login do ${PROVIDER_NAMES[waiting]} no navegador e volte para cá.`:'Use a sua conta para continuar. O Kito não vê a sua senha.'}</p>
+    <p>${waiting?`Termine o login do ${PROVIDER_NAMES[waiting]} no navegador e volte para cá.`:'Com uma conta, você recupera seus dados em outro computador. Ela é opcional e o Kito não vê a sua senha.'}</p>
     <div class="gate-buttons">${waiting?'<button type="button" class="button outline" data-gate="cancel">Cancelar</button>':providerButtons()}</div>
     <p class="gate-error" role="alert" ${loginGate.dataset.error?'':'hidden'}>${escapeHTML(loginGate.dataset.error||'')}</p>
-    <button type="button" class="gate-skip" data-gate="skip">Continuar sem conta</button></div>`;
+    <button type="button" class="button outline gate-skip-main" data-gate="skip">Continuar sem conta</button></div>`;
 }
 function closeLoginGate(){
   if(!loginGate)return;
@@ -2040,7 +2058,7 @@ function spacesView(){
   const spaces=state.hub.spaces;
   return `${pageHeading('Espaços','Crie áreas de trabalho para organizar qualquer assunto.',button('Novo espaço','add-space'))}
   <div class="spaces-grid">${spaces.map(s=>`<a class="space-card" href="#space-${s.id}" data-view="space-${s.id}"><div class="space-card-icon">${icon('folder',22)}</div><div><h2>${text(s.title)}</h2><p>${text(s.description||'Seu espaço personalizado')}</p></div><div class="space-card-bottom"><span>${s.items.length} ${s.items.length===1?'bloco':'blocos'}</span><span>${icon('arrow',18)}</span></div></a>`).join('')}
-  <button class="space-card space-card-create" data-action="add-space"><span class="space-card-icon">${icon('plus',22)}</span><strong>Criar outro espaço</strong><span>Notas, checklists e links para o que você precisar.</span></button></div>`;
+  <button class="space-card space-card-create" data-action="add-space"><span class="space-card-icon">${icon('plus',22)}</span><strong>${spaces.length?'Criar outro espaço':'Criar primeiro espaço'}</strong><span>Notas, checklists e links para o que você precisar.</span></button></div>`;
 }
 function spaceView(s){
   const stats=s.items.filter(i=>i.kind==='check'),done=stats.filter(i=>i.done).length;
@@ -2270,6 +2288,8 @@ const composeButtons=(id,kind,first='outline')=>`<div class="compose-buttons" ro
 const emailSteps=j=>`<div class="job-email-steps"><p><strong>1.</strong> Abra a mensagem pronta para ${text(j.recipient)}.</p>${composeButtons(j.id,'apply','primary')}
   <p><strong>2.</strong> Anexe ${j.resume_name?text(j.resume_name):'o seu currículo'} e envie.</p>
   <div class="compose-buttons">${window.wndWindow?.openResumeFolder?`<button type="button" class="button outline" data-action="open-resume-folder">Abrir pasta dos currículos</button>`:''}<button type="button" class="button outline" data-action="mark-applied" data-id="${j.id}">${icon('check',16)} 3. Já enviei</button></div></div>`;
+// Lembrete que coverLetter deixa quando falta o resumo (o servidor também recusa aprovar com ele).
+const LETTER_GAP=/\[(?:Write a sentence or two|Descreva aqui)[^\]]*\]/;
 function jobDetail(id){
   const j=state.jobs.find(j=>j.id===id);if(!j)return toast('Oportunidade não encontrada.','error');
   const editable=j.status==='pending_review';
@@ -2296,11 +2316,13 @@ function jobDetail(id){
   const otherLanguage=j.letter_language==='en'?'pt':'en';
   const mismatch=j.job_language&&j.job_language!==j.letter_language;
   const languageBar=editable?`<div class="letter-language ${mismatch?'is-mismatch':''}">${icon(mismatch?'spark':'note',15)}<span>${mismatch?`O anúncio está em ${j.job_language==='en'?'inglês':'português'}, e a apresentação em ${j.letter_language==='en'?'inglês':'português'}.`:`Apresentação em ${j.letter_language==='en'?'inglês':'português'}.`}</span><button type="button" class="${mismatch?'button primary small-button':'auto-search-action'}" data-action="letter-language" data-id="${j.id}" data-language="${otherLanguage}">Gerar em ${otherLanguage==='en'?'inglês':'português'}</button></div>`:'';
-  const form=editable?`<form data-form="opportunity" data-id="${j.id}" class="dialog-form job-form">${languageBar}<label class="form-field"><span>Apresentação personalizada</span><textarea rows="8" name="cover_letter" placeholder="Apresentação a ser revisada antes de aprovar">${escapeHTML(j.cover_letter)}</textarea></label><div class="two-fields">${field('Assunto do e-mail','subject','','text',false,`value="${escapeHTML(j.subject)}"`)}${field('Destinatário (se envio por e-mail)','recipient','','email',false,`value="${escapeHTML(j.recipient)}"`)}</div>${recipientNote}<label class="form-field"><span>Currículo</span><input name="resume_path" type="text" placeholder="curriculo.pdf" value="${escapeHTML(j.resume_outside_folder?j.resume_path:(j.resume_name||j.resume_path||''))}"><small>${resumeHelp}</small></label><label class="form-field"><span>Ajustes no currículo</span><textarea rows="2" name="resume_notes">${escapeHTML(j.resume_notes)}</textarea></label><div class="form-actions split-actions"><div><button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar</button>${deleteAction}</div><div><button class="button outline" type="submit">Salvar alterações</button><button class="button primary" type="button" data-action="approve-job" data-id="${j.id}">${icon('check',16)} Aprovar</button></div></div></form>`:`<section class="read-only-letter"><h3>Apresentação preparada</h3><p>${j.cover_letter?escapeHTML(j.cover_letter).replaceAll('\n','<br>'):'Nenhuma apresentação cadastrada.'}</p>${j.resume_name||j.resume_path?`<div class="spec-row"><span>Currículo</span><strong>${text(j.resume_name||j.resume_path)}</strong></div>`:''}${j.channel==='email'&&j.recipient?`<div class="spec-row"><span>Destinatário</span><strong>${text(j.recipient)}</strong></div>`:''}</section><div class="form-actions">${j.status==='approved'&&j.channel==='email'?`<button type="button" class="button outline" data-action="send-manual" data-id="${j.id}">Enviar pelo meu e-mail</button>`:''}${j.status==='approved'?button('Preparar arquivos','packet-job','download'):''}${canReject?`<button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar vaga</button>`:''}${!['submitting','submitted'].includes(j.status)?deleteAction:''}<button class="button outline" data-action="close-dialog">Fechar</button></div>`;
+  const form=editable?`<form data-form="opportunity" data-id="${j.id}" class="dialog-form job-form">${languageBar}${LETTER_GAP.test(j.cover_letter)?`<p class="job-confirm-hint">${icon('note',15)}<span>Complete o trecho entre colchetes com a sua experiência antes de aprovar.</span></p>`:''}<label class="form-field"><span>Apresentação personalizada</span><textarea rows="8" name="cover_letter" placeholder="Apresentação a ser revisada antes de aprovar">${escapeHTML(j.cover_letter)}</textarea></label><div class="two-fields">${field('Assunto do e-mail','subject','','text',false,`value="${escapeHTML(j.subject)}"`)}${field('Destinatário (se envio por e-mail)','recipient','','email',false,`value="${escapeHTML(j.recipient)}"`)}</div>${recipientNote}<label class="form-field"><span>Currículo</span><input name="resume_path" type="text" placeholder="curriculo.pdf" value="${escapeHTML(j.resume_outside_folder?j.resume_path:(j.resume_name||j.resume_path||''))}"><small>${resumeHelp}</small></label><label class="form-field"><span>Ajustes no currículo</span><textarea rows="2" name="resume_notes">${escapeHTML(j.resume_notes)}</textarea></label><div class="form-actions split-actions"><div><button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar</button>${deleteAction}</div><div><button class="button outline" type="submit">Salvar alterações</button><button class="button primary" type="button" data-action="approve-job" data-id="${j.id}">${icon('check',16)} Aprovar</button></div></div></form>`:`<section class="read-only-letter"><h3>Apresentação preparada</h3><p>${j.cover_letter?escapeHTML(j.cover_letter).replaceAll('\n','<br>'):'Nenhuma apresentação cadastrada.'}</p>${j.resume_name||j.resume_path?`<div class="spec-row"><span>Currículo</span><strong>${text(j.resume_name||j.resume_path)}</strong></div>`:''}${j.channel==='email'&&j.recipient?`<div class="spec-row"><span>Destinatário</span><strong>${text(j.recipient)}</strong></div>`:''}</section><div class="form-actions">${j.status==='approved'&&j.channel==='email'?`<button type="button" class="button outline" data-action="send-manual" data-id="${j.id}">Enviar pelo meu e-mail</button>`:''}${j.status==='approved'?button('Preparar arquivos','packet-job','download'):''}${canReject?`<button type="button" class="button danger-text" data-action="reject-job" data-id="${j.id}">Rejeitar vaga</button>`:''}${!['submitting','submitted'].includes(j.status)?deleteAction:''}<button class="button outline" data-action="close-dialog">Fechar</button></div>`;
   const links=`<div class="job-links">${sourceUrl?`<a href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer">Anúncio original ${icon('external',14)}</a>`:''}${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" target="_blank" rel="noopener noreferrer" class="${j.channel==='email'?'':'job-apply-link'}">${j.channel==='email'?'Página da oportunidade':'Candidatar-se no site'} ${icon('external',14)}</a>`:''}</div>`;
   const disclaimer=j.channel==='email'?(state.mailStatus?.configured?'Ao aprovar, você confirma destinatário e anexo. Depois disso o Gmail conectado envia a apresentação e o currículo.':'Ao aprovar, o Kito prepara a mensagem para você enviar pelo seu e-mail, anexando o currículo.'):'Ao aprovar, o Kito copia sua apresentação e abre a inscrição no site da vaga. Cole o texto e envie por lá.';
-  openDialog(j.title.toString(),`${j.company} · ${j.status==='submitted'&&j.stage?stageLabel(j.stage):statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status,j.stage)}${links}</div>${j.status==='submitted'?stageMarkup(j):''}${j.status==='needs_action'&&j.channel==='email'?(j.manual_mail?emailSteps(j):`<p class="job-confirm-hint">${icon('shield',15)}<span>O Kito já tentou enviar esta candidatura. Confira a pasta Enviados do seu e-mail antes de mandar de novo.</span></p>`):j.status==='needs_action'?`<div class="job-apply-steps">${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} 1. Abrir inscrição</a>`:''}<button type="button" class="button outline" data-action="mark-applied" data-id="${j.id}">${icon('check',16)} 2. Já me candidatei</button></div>`:''}${why}<div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${requirementsMarkup(j.requirements)}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes)}</div>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
+  openDialog(j.title.toString(),`${j.company} · ${j.status==='submitted'&&j.stage?stageLabel(j.stage):statuses[j.status]}`,`<div class="job-detail-intro">${statusBadge(j.status,j.stage)}${links}</div>${j.status==='submitted'?stageMarkup(j):''}${j.status==='needs_action'&&j.channel==='email'?(j.manual_mail?emailSteps(j):`<p class="job-confirm-hint">${icon('shield',15)}<span>O Kito já tentou enviar esta candidatura. Confira a pasta Enviados do seu e-mail antes de mandar de novo.</span></p>`):j.status==='needs_action'?`<div class="job-apply-steps">${applicationUrl?`<a href="${escapeHTML(applicationUrl)}" class="button primary job-apply-action" target="_blank" rel="noopener noreferrer">${icon('external',16)} 1. Abrir inscrição</a>`:''}<button type="button" class="button outline" data-action="mark-applied" data-id="${j.id}">${icon('check',16)} 2. Já me candidatei</button></div>`:''}${why}<div class="detail-grid">${details.map(([a,b])=>`<div><span>${a}</span><strong>${text(b)}</strong></div>`).join('')}</div>${requirementsMarkup(j.requirements)}${j.verification_notes?`<div class="verification-note">${icon('shield',17)}${text(j.verification_notes.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g,stamp=>fmtTime(stamp)))}</div>`:''}${form}<p class="dialog-disclaimer">${disclaimer}</p>`);
   $('#dialog').dataset.jobId=id;
+  // A vaga abre pelo começo; o primeiro campo fica no meio e puxaria a rolagem para lá.
+  $('#close-dialog').focus();$('#dialog-body').scrollTop=0;
 }
 // Cobrança: rascunho revisável. Pelo Gmail só com a conversa da candidatura e clique do usuário;
 // sem Gmail, o texto é copiado e o usuário marca como cobrada.
@@ -2373,7 +2395,7 @@ const DIAGNOSTIC_TIPS=[
   [/^Cargo fora das suas áreas/,'Quase tudo ficou fora da sua área. Acrescente cargos parecidos às palavras-chave (ex.: "videomaker", "animador").'],
   [/^Limite de/,'A busca atingiu o limite desta rodada. Busque de novo mais tarde para ver o restante.']
 ];
-function diagnosticsMarkup(diag){
+function diagnosticsMarkup(diag,added=0){
   const reasons=(diag?.reasons||[]).filter(r=>r.reason!=='Repetida em outra fonte'&&r.reason!=='Já estava no Kito');
   if(!reasons.length)return '';
   const top=reasons.slice(0,5),max=Math.max(...top.map(r=>r.count),1);
@@ -2383,7 +2405,7 @@ function diagnosticsMarkup(diag){
   return `<section class="search-diagnostics" aria-labelledby="diag-title">
     <h3 id="diag-title">Por que vagas ficaram de fora</h3>
     <ul class="reason-bars">${top.map(r=>`<li><span class="reason-label">${escapeHTML(r.reason.replace(/\.$/,''))}</span><span class="reason-count">${r.count}</span><progress class="progress-meter compact reason-meter" value="${Math.max(2,Math.round(r.count/max*100))}" max="100" aria-hidden="true"></progress></li>`).join('')}</ul>
-    ${tip?`<p class="diagnostic-tip">${icon('spark',15)}<span>${escapeHTML(tip)}</span></p>`:''}
+    ${tip&&added<5?`<p class="diagnostic-tip">${icon('spark',15)}<span>${escapeHTML(tip)}</span></p>`:''}
     ${samples.length?`<details class="reason-samples"><summary>Vagas da sua área que não entraram <span>${samples.length}</span></summary><div class="reason-sample-list">${samples.map(s=>`<div class="reason-sample"><div><strong>${escapeHTML(s.title)}</strong><small>${escapeHTML([s.company,s.source,s.location].filter(Boolean).join(' · '))}</small><em>${escapeHTML(s.reason)}</em></div>${/^https:\/\//.test(s.url)?`<a class="button outline small" href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">Abrir ${icon('external',13)}</a>`:''}</div>`).join('')}</div></details>`:''}
   </section>`;
 }
@@ -2400,7 +2422,7 @@ function searchResultDialog(result,title='Resultado da busca'){
   const sources=result.sources||[];
   openDialog(title,'VAGAS',`<div class="search-result">
     <div class="search-result-summary">${metricCard({icon:'briefcaseSearch',tone:'blue',label:'Anúncios analisados',value:String(result.found||0)})}${metricCard({icon:'spark',tone:'green',label:'Vagas novas',value:String(result.added||0)})}${metricCard({icon:'dots',tone:'gray',label:'Fora do perfil ou repetidas',value:String((result.excluded||0)+(result.duplicates||0))})}</div>
-    ${diagnosticsMarkup(result.diagnostics)}
+    ${result.added&&result.diagnostics?.reasons?.length?`<details class="search-sources-wrap"><summary>O que ficou de fora</summary>${diagnosticsMarkup(result.diagnostics,result.added)}</details>`:diagnosticsMarkup(result.diagnostics,result.added)}
     <details class="search-sources-wrap" ${!result.diagnostics?.reasons?.length||sources.some(s=>s.error&&!s.skipped)?'open':''}><summary>Fontes consultadas <span>${sources.length}</span>${sources.some(s=>s.error&&!s.skipped)?'<em>com falha</em>':''}</summary>
     <div class="list-plain search-sources">${sources.map(s=>{
       const tone=s.error?'red':s.skipped?'gray':s.added?'green':'blue';
@@ -2710,8 +2732,10 @@ document.addEventListener('click',async event=>{
     const label=target.querySelector('span');const original=label?.textContent;
     // Etapas na ordem em que a busca as percorre.
     const stopPhases=window.kitoMotion?.phases(label,['Consultando fontes…','Fazendo a triagem…','Conferindo páginas…'],6000);
+    state.searching=true;updateJobResults();
     try{
       const result=await api('/api/opportunities/search',{});
+      state.searching=false;
       state.lastSearch=result;
       if(result.added)state.jobFilter='pending_review';
       await load({forceRender:true});
@@ -2727,6 +2751,7 @@ document.addEventListener('click',async event=>{
       }else toast(error.message,'error');
     }finally{
       stopPhases?.();
+      if(state.searching){state.searching=false;updateJobResults();}
       const current=main.querySelector('[data-action="search-new-jobs"]');
       for(const el of new Set([target,current]))if(el){el.disabled=false;el.classList.remove('is-busy');const span=el.querySelector('span');if(span&&original)span.textContent=original;}
     }
@@ -2829,6 +2854,11 @@ document.addEventListener('click',async event=>{
       const job=state.jobs.find(item=>item.id===id);
       const form=$('[data-form="opportunity"]');
       const values=form?Object.fromEntries(new FormData(form)):{};
+      const area=form?.querySelector('textarea[name="cover_letter"]'),gap=area&&LETTER_GAP.exec(area.value);
+      if(gap){
+        area.focus();area.setSelectionRange(gap.index,gap.index+gap[0].length);
+        return toast('Troque o trecho entre colchetes pela sua experiência antes de aprovar.','error');
+      }
       // Inscrição pelo site: a apresentação é copiada já no clique e a página abre depois de aprovada.
       const bySite=job&&job.channel!=='email'&&!job.requires_recipient_confirmation;
       const copied=bySite?Promise.resolve().then(()=>navigator.clipboard.writeText(values.cover_letter??job.cover_letter)).then(()=>true,()=>false):null;
@@ -2862,6 +2892,10 @@ document.addEventListener('click',async event=>{
   if(action.startsWith('delete-'))return withBusy(target,async()=>{if(!await confirmKito('Excluir este registro?'))return;const module=({ 'delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.task-row, .transaction-row, .shortcut-card, article, li'));await load();toast('Registro excluído.');});
 });
 document.addEventListener('change',async e=>{
+  if(e.target.matches?.('input[type="url"]')){
+    const value=e.target.value.trim();
+    if(value&&!/^[a-z][a-z0-9+.-]*:/i.test(value)&&/^[^\s/]+\.[a-z]{2,}/i.test(value))e.target.value=`https://${value}`;
+  }
   if(e.target.id==='job-sort'){
     state.jobSort=e.target.value;
     try{localStorage.setItem('kito.jobSort',state.jobSort);}catch{}

@@ -270,6 +270,8 @@ export function decide(id, decision) {
   if (decision==='approved') {
     if (!item.verified_at) throw Error('Verifique a vaga e registre evidência antes de aprovar.');
     if (!item.cover_letter.trim()) throw Error('Escreva a apresentação antes de aprovar.');
+    // Lembretes deixados por coverLetter (application-prep.mjs) nunca podem ser enviados.
+    if (/\[(Write a sentence or two|Descreva aqui)/.test(item.cover_letter)) throw Error('Complete o trecho entre colchetes da apresentação antes de aprovar.');
     if (item.deadline && item.deadline < new Date().toISOString().slice(0,10)) throw Error('Prazo expirado.');
     if (item.channel==='email' && (!item.recipient || !item.subject)) throw Error('Informe destinatário e assunto para envio por e-mail.');
     if (item.channel==='email' && !item.recipient_confirmed) throw Error('Confirme o destinatário e o anexo antes de aprovar o envio por e-mail.');

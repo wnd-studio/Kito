@@ -96,3 +96,13 @@ test('rascunho de cobrança em português ou inglês conforme o anúncio', () =>
   assert.match(en.subject, /^Following up/);
   assert.equal(looksEnglish('Vaga para designer com experiência'), false);
 });
+
+test('apresentação com lembrete entre colchetes não é aprovada', () => {
+  const { id } = core.ingest({
+    company: 'Lacuna', title: 'Motion Designer', source: 'Teste', source_url: 'https://example.com/lacuna', channel: 'form',
+    cover_letter: 'Olá. [Descreva aqui sua experiência relacionada à vaga.]', requirements: 'After Effects',
+    verification: { status: 'verified', checked_at: new Date().toISOString(), notes: 'Conferida no anúncio original.' }
+  });
+  assert.throws(() => core.decide(id, 'approved'), /colchetes/);
+  core.decide(id, 'rejected');
+});
