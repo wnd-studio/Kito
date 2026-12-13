@@ -94,7 +94,7 @@ async function main() {
     await page.locator('#onboarding [data-step="where"]').waitFor();
     await page.locator('#onboarding .onb-next').click();
     await page.locator('#onboarding [data-onb="skip-step"]').click(); // perfil
-    await page.locator('#onboarding .onb-routine', { hasText: 'Ração dos cachorros' }).locator('label').click();
+    await page.locator('#onboarding .onb-routine', { hasText: 'Planejar o dia' }).locator('label').click();
     await page.locator('#onboarding .onb-next').click();
     await page.locator('#onboarding [data-step="automation"]').waitFor();
     await page.locator('#onboarding .onb-next').click();
@@ -105,7 +105,7 @@ async function main() {
     const hub = await page.evaluate(async () => (await fetch('/api/hub?day=2026-11-29')).json());
     assert.equal(hub.profile.onboarded, true);
     assert.equal(hub.job_preferences.keywords, 'motion');
-    assert.ok(hub.routines.some(r => r.title === 'Ração dos cachorros' && r.time === '08:00'));
+    assert.ok(hub.routines.some(r => r.title === 'Planejar o dia' && r.time === '08:00'));
     await page.reload();
     await page.locator('.dashboard-intro').waitFor();
     assert.equal(await page.locator('#onboarding').count(), 0, 'Entrevista não reaparece após concluída');

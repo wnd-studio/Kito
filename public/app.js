@@ -660,10 +660,10 @@ function sleepHours({bed,wake}){
   const total=(minutes(wake)-minutes(bed)+1440)%1440;
   return `${Math.floor(total/60)} h ${String(total%60).padStart(2,'0')}`;
 }
-function healthSlider(key,value){
+function healthSlider(key,value,known){
   const l=HEALTH_LIMITS[key];
   return `<div class="health-measure">
-    <div class="health-measure-head"><label for="health-${key}">${l.label}</label><output><span data-health-value="${key}">${decimal(value)}</span> <small>${l.unit}</small></output></div>
+    <div class="health-measure-head"><label for="health-${key}">${l.label}</label><output><span data-health-value="${key}">${known?decimal(value):'—'}</span> <small>${l.unit}</small></output></div>
     <div class="health-stepper">
       <button type="button" data-action="health-step" data-key="${key}" data-step="${-l.step}" aria-label="Diminuir ${l.label.toLowerCase()}">−</button>
       <input id="health-${key}" type="range" data-health="${key}" min="${l.min}" max="${l.max}" step="${l.step}" value="${value}">
@@ -694,7 +694,7 @@ function sleepChart(nights){
 }
 function healthView(){
   const h=state.hub.health,m=healthMeasures(),meal=h.meals.at(-1);
-  const unsaved=!!healthDraft||!h.height_cm;
+  const unsaved=!!healthDraft;
   return `<div class="saude">
     <section class="panel saude-stage"><h1>Seu Kito</h1>
       <div class="mascot-holder"><img src="/kito-mark.png" alt="Kito"></div>
@@ -702,13 +702,12 @@ function healthView(){
     <div class="saude-side">
       <section class="panel health-card"><h2>Suas medidas</h2>
         ${h.height_cm?'':'<p class="health-empty">Ajuste para as suas medidas e salve.</p>'}
-        ${healthSlider('height',m.height)}${healthSlider('weight',m.weight)}
+        ${healthSlider('height',m.height,h.height_cm||healthDraft)}${healthSlider('weight',m.weight,h.weights.length||healthDraft)}
         <div class="health-index"><span>Índice de massa corporal</span><strong data-health-value="index">${h.height_cm||healthDraft?bodyIndex(m):'—'}</strong></div>
         <button type="button" class="button primary" data-action="save-health" ${unsaved?'':'disabled'}>${icon('check',16)}<span>Salvar medidas</span></button></section>
       <div class="health-tiles">
         <section class="panel"><h2>Refeição</h2><strong>${meal?meal.time:'—'}</strong><span>${meal?text(meal.title):'Nada hoje'}</span></section>
         <section class="panel"><h2>Sono</h2><strong>${h.sleep?sleepHours(h.sleep):'—'}</strong><span>${h.sleep?(h.sleep.day===localDay()?`dormiu às ${h.sleep.bed}`:`em ${shortDay(h.sleep.day)}`):'Sem registro'}</span></section>
-        <section class="panel"><h2>Passos</h2><strong>6.240</strong><span>exemplo</span></section>
       </div>
       <div class="health-actions">${button('Registrar refeição','add-health-meal')}${button('Registrar sono','add-health-sleep','moon','button outline')}</div>
       </div><div class="saude-side">
@@ -722,7 +721,7 @@ function setHealthMeasure(key,value){
   const l=HEALTH_LIMITS[key],next={...healthMeasures(),[key]:Math.max(l.min,Math.min(l.max,value))};
   healthDraft=next;
   $(`#health-${key}`).value=next[key];
-  $(`[data-health-value="${key}"]`).textContent=decimal(next[key]);
+  for(const name in HEALTH_LIMITS)$(`[data-health-value="${name}"]`).textContent=decimal(next[name]);
   $('[data-health-value="index"]').textContent=bodyIndex(next);
   $('[data-action="save-health"]').disabled=false;
   window.kitoMascot?.set(next.height,next.weight);
@@ -1933,7 +1932,7 @@ function settingsView(){
       <label class="settings-row"><span><strong>Lembrete de cobrança</strong><small>Aviso no Windows quando uma candidatura passa 7 dias sem resposta.</small></span><input type="checkbox" class="switch-input" data-action="toggle-automation" data-key="follow_up_reminders" ${automation.follow_up_reminders!==false?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>
       <label class="settings-row"><span><strong>Iniciar com o Windows</strong><small>${startupSupported?'Recomendado: mantém a busca e os lembretes funcionando sem abrir a janela.':'Disponível na versão instalada do aplicativo para Windows.'}</small></span><input type="checkbox" class="switch-input" data-action="toggle-startup" ${startup?.enabled?'checked':''} ${startupSupported?'':'disabled'}><span class="switch-ui" aria-hidden="true"></span></label>
     </div>
-    <p class="panel-description automation-footnote">Candidaturas aprovadas por você continuam sendo enviadas por e-mail e as respostas dos recrutadores são verificadas automaticamente. Nenhuma candidatura é enviada sem sua aprovação.</p>
+    <p class="panel-description automation-footnote">Com o Gmail conectado, as candidaturas que você aprovar são enviadas por e-mail e as respostas dos recrutadores são verificadas sozinhas. Nenhuma candidatura é enviada sem sua aprovação.</p>
     ${state.startupError?`<p class="panel-description" role="alert">${text(state.startupError)}</p>`:''}
   </section>
   <section class="panel settings-panel job-preferences-panel">
@@ -1965,7 +1964,7 @@ function settingsView(){
   </section>
   <section class="panel settings-panel">${cardHeading('Módulos do Kito')}<p class="panel-description">Ative ou oculte os módulos do menu. Seus dados são preservados.</p><div class="settings-list">${Object.entries(moduleLabels).map(([key,label])=>`<label class="settings-row"><span><strong>${label}</strong><small>${({health:'Medidas, refeições e sono',tasks:'Listas e prioridades',routine:'Hábitos e atividades diárias',finance:'Entradas, despesas e saldo mensal',pc:'Informações do computador',shortcuts:'Links frequentes'})[key]}</small></span><input type="checkbox" class="switch-input" data-action="toggle-module" data-module-name="${key}" ${modules[key]?'checked':''}><span class="switch-ui" aria-hidden="true"></span></label>`).join('')}</div></section>
   <section class="panel settings-panel">${cardHeading('Entrevista inicial')}<p class="panel-description">Responda de novo às perguntas do primeiro uso para atualizar suas áreas, cidade, rotina e horários. Atividades que já existem não são duplicadas.</p><button type="button" class="button outline" data-action="restart-onboarding">${icon('refresh',16)} Refazer a entrevista</button></section>
-  <section class="panel settings-panel settings-about">${cardHeading('Sobre o Kito')}<div class="spec-row"><span>Armazenamento</span><strong>SQLite · local</strong></div><div class="spec-row"><span>Privacidade</span><strong>Seus dados ficam neste computador</strong></div><div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div></section>`;
+  <section class="panel settings-panel settings-about">${cardHeading('Sobre o Kito')}<div class="spec-row"><span>Armazenamento</span><strong>SQLite · local</strong></div><div class="spec-row"><span>Privacidade</span><strong>${state.cloud?.user?'Neste computador, com cópia na sua conta':'Seus dados ficam neste computador'}</strong></div><div class="spec-row"><span>Versão</span><strong>${escapeHTML(state.updates?.currentVersion||'—')}</strong></div><div class="update-settings"><button type="button" class="button outline" data-action="check-updates" ${state.updateChecking?'disabled':''}>${icon('refresh',16)} ${state.updateChecking?'Verificando...':'Verificar atualizações'}</button><small>${state.updates?.updateAvailable?'Uma nova versão está disponível.':state.updateError|| (state.updates?'Você está usando a versão mais recente.':'Aguardando verificação.')}</small></div></section>`;
 }
 
 function spacesView(){

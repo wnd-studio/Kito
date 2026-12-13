@@ -9,7 +9,7 @@
   ];
   const LEVELS = [['estagio', 'Estágio'], ['junior', 'Júnior'], ['pleno', 'Pleno'], ['senior', 'Sênior']];
   const ROUTINE_IDEAS = [
-    ['Ração dos cachorros', '08:00'], ['Tomar remédio', '09:00'], ['Beber água', '10:00'],
+    ['Planejar o dia', '08:00'], ['Tomar remédio', '09:00'], ['Beber água', '10:00'],
     ['Revisar vagas novas', '07:30'], ['Exercício', '18:00'], ['Estudar', '20:00']
   ];
   const STEPS = ['welcome', 'name', 'areas', 'where', 'profile', 'routine', 'automation', 'done'];
@@ -94,7 +94,7 @@
         <label><input type="checkbox" class="custom-check" data-onb-routine="${i}" ${r.on ? 'checked' : ''}><span>${escapeHTML(r.title)}</span></label>
         <input type="time" class="settings-time" data-onb-time="${i}" value="${escapeHTML(r.time)}" aria-label="Horário de ${escapeHTML(r.title)}">
       </div>`).join('')}</div>
-      <label class="form-field onb-field onb-inline"><span>Outra atividade</span><span class="onb-add"><input name="custom_routine" maxlength="200" placeholder="Ex.: Passear com os cachorros"><input type="time" class="settings-time" name="custom_time" value="12:00" aria-label="Horário"><button type="button" class="button outline" data-onb="add-routine">Adicionar</button></span></label>
+      <label class="form-field onb-field onb-inline"><span>Outra atividade</span><span class="onb-add"><input name="custom_routine" maxlength="200" placeholder="Ex.: Regar as plantas"><input type="time" class="settings-time" name="custom_time" value="12:00" aria-label="Horário"><button type="button" class="button outline" data-onb="add-routine">Adicionar</button></span></label>
       <p class="onb-error" role="alert" hidden></p>
       ${nav('Continuar', { optional: true })}`,
     automation: () => `${progress()}<h1 id="onb-title">Deixe o Kito trabalhar por você</h1>

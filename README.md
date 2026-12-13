@@ -10,7 +10,7 @@ Um aplicativo para Windows que reúne oportunidades de trabalho, tarefas, rotina
 
 [**Como usar**](#comece-aqui) · [**Funcionalidades**](#o-que-você-encontra-no-kito) · [**Desenvolvimento**](#para-desenvolvedores) · [**Guia completo**](docs/GUIA.md)
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-1.1.0-252826?style=flat-square&labelColor=141615&color=D6FF44)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-1.3.6-252826?style=flat-square&labelColor=141615&color=D6FF44)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows-252826?style=flat-square&labelColor=141615)
 ![Tecnologias](https://img.shields.io/badge/Electron-Node.js%20%2B%20SQLite-252826?style=flat-square&labelColor=141615)
 
@@ -29,7 +29,7 @@ Os dados são armazenados localmente em SQLite. As integrações externas são o
 | Área | Para que serve |
 | --- | --- |
 | **Hoje** | Visualizar um resumo do dia e acessar suas próximas ações. |
-| **Vagas & propostas** | Buscar vagas remotas na Remotive, Arbeitnow, Remote OK e Jobicy com nota de aderência, verificar anúncios, cadastrar oportunidades e acompanhar candidaturas. |
+| **Vagas & propostas** | Buscar vagas remotas na Remotive, Arbeitnow, Remote OK, Jobicy, Himalayas, We Work Remotely, Working Nomads e Remotar com nota de aderência, verificar anúncios, cadastrar oportunidades e acompanhar candidaturas. |
 | **Correio** | Conectar uma conta Gmail e acompanhar mensagens relacionadas às candidaturas. |
 | **Tarefas e rotina** | Organizar atividades, compromissos e hábitos. |
 | **Finanças** | Ver quanto entrou e saiu no mês, para onde foi o dinheiro por categoria, orçamentos, contas e dados bancários pelo Pluggy. |

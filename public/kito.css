@@ -1648,7 +1648,7 @@ body.onb-open { overflow: hidden; }
 .health-stepper input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .health-index { display: flex; justify-content: space-between; border-top: .5px solid var(--separator); padding-top: 12px; font-size: 13.5px; color: var(--label-2); }
 .health-index strong { color: var(--label); }
-.health-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.health-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .saude .health-tiles .panel { display: flex; flex-direction: column; gap: 2px; padding: 14px 12px; }
 .health-tiles strong { font-size: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .health-tiles span { font-size: 12.5px; color: var(--label-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
