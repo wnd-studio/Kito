@@ -1870,4 +1870,29 @@ main[data-view="overview"], main[data-view="health"] { display: flex; flex-direc
 @media (max-width: 640px) { .task-quick .button { padding: 0 12px; } }
 
 /* Sua conta */
-.cloud-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+
+/* Sua conta: botões no padrão do Google e do GitHub, e a tela de entrada */
+.cloud-buttons { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 280px; }
+.brand-button { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid transparent; font: 600 14.5px/1.2 var(--font, inherit); cursor: pointer; }
+.brand-button svg { flex: none; }
+.brand-button.google { background: #fff; color: #1f1f1f; border-color: #747775; }
+.brand-button.google:hover { background: #f2f2f2; }
+.brand-button.github { background: #24292f; color: #fff; border-color: #57606a; }
+.brand-button.github:hover { background: #32383f; }
+.login-gate { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 24px; border: 0; background: var(--bg, #f2f2f7); color: var(--label); }
+.login-gate[open] { display: grid; place-items: center; }
+html:has(.login-gate[open]) { overflow: hidden; }
+.gate-bar { position: fixed; top: 0; right: 0; left: 0; display: flex; justify-content: flex-end; height: 44px; -webkit-app-region: drag; }
+.gate-bar button { width: 46px; border: 0; background: none; color: var(--label-2, var(--label)); font: 15px/1 system-ui; cursor: pointer; -webkit-app-region: no-drag; }
+.gate-bar button:hover { background: rgba(127, 127, 127, .18); }
+.gate-bar button[data-gate="close"]:hover { background: #c42b1c; color: #fff; }
+.gate-card h1:focus { outline: none; }
+.gate-card { display: grid; justify-items: center; gap: 14px; width: min(100%, 320px); text-align: center; }
+.gate-card h1 { margin: 6px 0 0; font-size: 26px; }
+.gate-card p { margin: 0; color: var(--label-2, var(--label-3)); }
+.gate-mark { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 22px; background: #141615; }
+.gate-mark img { width: 62px; height: auto; display: block; }
+.gate-buttons { display: grid; justify-items: stretch; gap: 10px; width: 100%; margin-top: 10px; }
+.gate-error { color: var(--red-text) !important; }
+.gate-skip { min-height: 36px; border: 0; background: none; color: var(--label-3); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }

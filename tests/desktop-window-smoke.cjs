@@ -54,7 +54,8 @@ async function checkHeader(page, width) {
     application = await electron.launch({ executablePath, args, cwd: root, env: testEnvironment });
     const page = await application.firstWindow();
     await page.locator('.dashboard-intro').waitFor({ timeout: 30000 });
-    // Num perfil novo a entrevista inicial cobre a janela.
+    // Num perfil novo aparecem a tela de entrada e, depois, a entrevista inicial.
+    await page.getByRole('button', { name: 'Continuar sem conta' }).click();
     await page.getByRole('button', { name: 'Pular por agora' }).click();
     await checkHeader(page, 1440);
 
