@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('wndCloud', {
   signIn: provider => ipcRenderer.invoke('wnd:cloud-signin', provider),
   signOut: () => ipcRenderer.invoke('wnd:cloud-signout'),
   cancel: () => ipcRenderer.invoke('wnd:cloud-cancel'),
+  skip: () => ipcRenderer.invoke('wnd:cloud-skip'),
   backupStatus: () => ipcRenderer.invoke('wnd:cloud-backup-status'),
   backupSync: choice => ipcRenderer.invoke('wnd:cloud-backup-sync', choice)
 });

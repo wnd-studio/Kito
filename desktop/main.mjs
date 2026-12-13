@@ -260,6 +260,9 @@ function saveGroqKey(key) {
   }
 }
 
+// Fica em arquivo: o servidor local usa uma porta nova a cada abertura, e o localStorage se perde com ela.
+const loginSkippedFile = () => join(app.getPath('userData'), 'login-skipped');
+
 function cloudSessionFile() {
   return join(app.getPath('userData'), 'cloud-session.bin');
 }
@@ -423,7 +426,11 @@ async function createDesktopWindow() {
   });
   ipcMain.handle('wnd:cloud-status', event => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');
-    return cloudAuth.status();
+    return { ...cloudAuth.status(), skipped: existsSync(loginSkippedFile()) };
+  });
+  ipcMain.handle('wnd:cloud-skip', event => {
+    if (!senderIsApp(event)) throw Error('Origem inválida.');
+    writeFileSync(loginSkippedFile(), '1');
   });
   ipcMain.handle('wnd:cloud-signin', async (event, provider) => {
     if (!senderIsApp(event)) throw Error('Origem inválida.');

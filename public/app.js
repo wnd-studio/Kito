@@ -1818,7 +1818,6 @@ const providerButtons=()=>['google','github'].map(id=>`<button type="button" cla
 const cloudMessage=error=>String(error.message||'').replace(/^Error invoking remote method '[^']+': (Error: )?/,'');
 
 // Tela de entrada da primeira abertura. Fica num <dialog> próprio, fora do render() da página.
-const LOGIN_SKIPPED='kito.loginSkipped';
 let loginGate=null;
 function drawLoginGate(){
   if(!loginGate)return;
@@ -1835,9 +1834,9 @@ function closeLoginGate(){
   const after=loginGate.after;loginGate.close();loginGate.remove();loginGate=null;after?.();
 }
 async function openLoginGate(after){
-  if(!window.wndCloud||localStorage.getItem(LOGIN_SKIPPED))return after?.();
+  if(!window.wndCloud)return after?.();
   try{state.cloud=await window.wndCloud.status();}catch{return after?.();}
-  if(state.cloud?.user)return after?.();
+  if(state.cloud?.user||state.cloud?.skipped)return after?.();
   loginGate=document.createElement('dialog');
   loginGate.className='login-gate';loginGate.after=after;loginGate.setAttribute('aria-labelledby','gate-title');
   loginGate.addEventListener('cancel',event=>event.preventDefault());
@@ -1845,7 +1844,7 @@ async function openLoginGate(after){
     const button=event.target.closest('button');if(!button)return;
     event.stopPropagation();
     if(button.dataset.gate==='minimize'||button.dataset.gate==='close')return window.wndWindow?.[button.dataset.gate]();
-    if(button.dataset.gate==='skip'){localStorage.setItem(LOGIN_SKIPPED,'1');if(state.cloudBusy){state.cloudBusy=null;window.wndCloud.cancel().catch(()=>{});}return closeLoginGate();}
+    if(button.dataset.gate==='skip'){window.wndCloud.skip().catch(()=>{});if(state.cloudBusy){state.cloudBusy=null;window.wndCloud.cancel().catch(()=>{});}return closeLoginGate();}
     if(button.dataset.gate==='cancel'){state.cloudBusy=null;await window.wndCloud.cancel();return drawLoginGate();}
     const provider=button.dataset.provider;if(!provider)return;
     state.cloudBusy=provider;loginGate.dataset.error='';drawLoginGate();

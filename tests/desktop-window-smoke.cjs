@@ -122,6 +122,9 @@ async function checkHeader(page, width) {
     application = await electron.launch({ executablePath, args, cwd: root, env: testEnvironment });
     const reopened = await application.firstWindow();
     reopened.on('dialog', dialog => dialog.accept());
+    await reopened.locator('.dashboard-intro').waitFor({ timeout: 30000 });
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    assert.equal(await reopened.locator('.login-gate').count(), 0, 'Quem escolheu continuar sem conta não vê a tela de entrada de novo');
     await reopened.locator('a[data-view="finance"]').first().click();
     await reopened.locator('.finance-banks .finance-section-heading p').getByText('Pluggy configurado', { exact: false }).waitFor();
     await reopened.locator('[data-action="add-bank-credentials"]').click();
