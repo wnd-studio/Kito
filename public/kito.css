@@ -1562,7 +1562,7 @@ body.onb-open { overflow: hidden; }
 .onb-routine label { display: flex; align-items: center; gap: 10px; flex: 1; cursor: pointer; font-size: 14px; }
 .onb-routine .settings-time { opacity: .55; transition: opacity 140ms ease; }
 .onb-routine.is-on .settings-time { opacity: 1; }
-.onb-settings { margin: 6px 0 0; border-radius: var(--r-lg); background: var(--fill-2); overflow: hidden; }
+.onb-settings { margin: 16px 0 0; border-radius: var(--r-lg); background: var(--fill-2); overflow: hidden; }
 .onb-settings .settings-row:first-child { border-top: 0; }
 .onb-note { margin: 14px 0 0; color: var(--label-2); font-size: 12.5px; }
 .onb-error { margin: 12px 0 0; color: var(--red-text); font-size: 13px; }

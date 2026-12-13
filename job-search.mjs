@@ -57,7 +57,7 @@ async function verifyListing(fetchImpl, source, job) {
   }
   if (page.status === 404 || page.status === 410) return null;
   if (!page.ok) {
-    return fallback(page.status >= 300 && page.status < 400 ? 'página redireciona para o site da empresa' : `página respondeu HTTP ${page.status}`);
+    return fallback(page.status >= 300 && page.status < 400 ? 'página redireciona para o site da empresa' : 'o site não permitiu a consulta');
   }
   const expected = comparableTitle(job.title);
   let body = '';
