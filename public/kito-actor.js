@@ -301,6 +301,8 @@
     actor.keepAlive = true;
     stage.append(actor.el);
     layer.append(stage);
+    // Um clique só fecha a animação; nunca chega a um botão que a pessoa não está vendo.
+    layer.addEventListener('pointerdown', () => layer.remove());
     document.body.append(layer);
     actor.hop(168 * 0.34, 700);
     await wait(600);
