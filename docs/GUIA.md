@@ -39,7 +39,7 @@ Os testes utilizam bancos temporários e dependem de Microsoft Edge e Playwright
 
 Ao abrir o aplicativo, use a barra lateral para navegar entre **Hoje, Vagas, Correio, Calendário, Tarefas, Rotina, Finanças, Espaços, Meu PC, Atalhos e Configurações**. Use `Ctrl+K` para buscar páginas e espaços ou abrir ações rápidas como **Nova tarefa**, **Nova atividade na rotina**, **Novo lançamento** e **Adicionar vaga**. Use as setas, Enter e Esc para navegar e fechar a busca. Em **Hoje**, você pode ocultar os valores financeiros.
 
-Em **Organizar → Calendário**, marque compromissos com data, horário, cor e repetição (toda semana, em um ou mais dias; todo mês; todo ano). Cada um pode avisar no Windows na hora ou antes. O mês também mostra os prazos das tarefas e as contas a pagar. Excluir um compromisso repetido apaga a série inteira. O calendário fica no computador (e na cópia da conta); o celular ainda não o mostra.
+Em **Organizar → Calendário**, marque compromissos com data, horário, cor e repetição (toda semana, em um ou mais dias; todo mês; todo ano). Cada um pode avisar no Windows na hora ou antes. O mês também mostra os prazos das tarefas e as contas a pagar. Ao excluir um compromisso repetido, o Kito pergunta se é só aquele dia ou todos. O calendário fica no computador (e na cópia da conta); o celular ainda não o mostra.
 
 Em **Configurações → Vagas**, defina suas áreas, palavras-chave, regiões aceitas, trabalho remoto, senioridade e pontuação mínima. Uma instalação nova começa com filtros gerais, sem profissão ou cidade predefinidas. Alterar os critérios afeta as próximas importações, preservando as vagas existentes. Também é possível ocultar módulos e reorganizar os cards da visão geral.
 

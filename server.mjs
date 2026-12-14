@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath, markApplied, setStage, recordFollowUp, snoozeFollowUp, followUpDueAt, funnelStats } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addEvent, editEvent, deleteEvent, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep, importStatement, undoStatementImport } from './hub.mjs';
+import { getHub, getPc, addEvent, editEvent, deleteEvent, skipEvent, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep, importStatement, undoStatementImport } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { askAssistant, assistantStatus, AssistantError } from './finance-assistant.mjs';
@@ -307,8 +307,11 @@ const server=http.createServer(async(req,res)=>{
         return json(res,200,{sent:true,threadId:sent.threadId});
       }
       if(url.pathname==='/api/events')return json(res,200,{ok:true,...addEvent(data)});
-      const eventAction=url.pathname.match(/^\/api\/events\/(\d+)\/(edit|delete)$/);
-      if(eventAction)return json(res,200,{ok:true,...(eventAction[2]==='edit'?editEvent(eventAction[1],data):deleteEvent(eventAction[1]))});
+      const eventAction=url.pathname.match(/^\/api\/events\/(\d+)\/(edit|delete|skip)$/);
+      if(eventAction){
+        const [,id,action]=eventAction;
+        return json(res,200,{ok:true,...(action==='edit'?editEvent(id,data):action==='skip'?skipEvent(id,data):deleteEvent(id))});
+      }
       if(url.pathname==='/api/tasks')return json(res,200,{ok:true,...addTask(data)});
       if(url.pathname==='/api/routines')return json(res,200,{ok:true,...addRoutine(data)});
       if(url.pathname==='/api/finance/statement')return json(res,200,{ok:true,...importStatement(data)});

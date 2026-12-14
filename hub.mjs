@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS hub_events (
   time TEXT NOT NULL DEFAULT '', end_time TEXT NOT NULL DEFAULT '',
   repeat TEXT NOT NULL DEFAULT 'none', weekdays TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT 'blue', remind_min INTEGER NOT NULL DEFAULT -1,
-  notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+  notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, skips TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS hub_shortcuts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS hub_health_meals (
 CREATE TABLE IF NOT EXISTS hub_health_sleep (day TEXT PRIMARY KEY, bed TEXT NOT NULL, wake TEXT NOT NULL);
 `);
 db.exec('PRAGMA foreign_keys=ON');
+// Dias apagados de um compromisso que se repete.
+if (!db.prepare('PRAGMA table_info(hub_events)').all().some(column => column.name === 'skips')) {
+  db.exec("ALTER TABLE hub_events ADD COLUMN skips TEXT NOT NULL DEFAULT ''");
+}
 if (!db.prepare('PRAGMA table_info(bank_items)').all().some(column => column.name === 'source_updated_at')) {
   db.exec('ALTER TABLE bank_items ADD COLUMN source_updated_at TEXT');
 }
@@ -304,6 +308,15 @@ export function editEvent(id,d){
   return {ok:true};
 }
 export function deleteEvent(id){changes('DELETE FROM hub_events WHERE id=?',idNum(id));return {ok:true};}
+// Tira um dia só de um compromisso que se repete; os outros continuam.
+export function skipEvent(id,d){
+  const event=db.prepare('SELECT * FROM hub_events WHERE id=?').get(idNum(id));
+  const day=d?.day;
+  if(!event||event.repeat==='none'||!calendarDay(day)||!globalThis.kitoAgenda.eventDays(event,day,day).length)
+    throw Error('Este compromisso não acontece nesse dia.');
+  changes('UPDATE hub_events SET skips=? WHERE id=?',[...String(event.skips||'').split(',').filter(Boolean),day].sort().join(','),event.id);
+  return {ok:true};
+}
 export function listEvents(){return db.prepare('SELECT * FROM hub_events ORDER BY date, time, id').all();}
 export function eventsBetween(from,to){
   if(!calendarDay(from)||!calendarDay(to))throw Error('Data inválida.');

@@ -1325,6 +1325,7 @@ body.dialog-open { overflow: hidden; }
 .kito-confirm h2 { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
 .kito-confirm p { color: var(--label-2); font-size: 13px; margin-bottom: 18px; }
 .kito-confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kito-confirm-actions.stacked { grid-template-columns: 1fr; }
 
 /* ───────────── Spotlight (Ctrl K) — sem animação: é usado o tempo todo ───────────── */
 .command-backdrop { position: fixed; inset: 0; z-index: 70; display: flex; justify-content: center; align-items: flex-start; padding: 14vh 20px 20px; background: rgba(0, 0, 0, .12); }

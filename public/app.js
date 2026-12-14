@@ -2174,7 +2174,8 @@ function closeDialog(){if(dialogBackdrop.hidden)return;dialogBackdrop.hidden=tru
 function openDialog(title,subtitle,html){focusBeforeDialog=document.activeElement;$('#dialog-title').textContent=title;$('#dialog-label').textContent=subtitle;$('#dialog-body').innerHTML=html;dialogBackdrop.hidden=false;document.body.classList.add('dialog-open');($('#dialog-body').querySelector('input:not([type=hidden]),textarea,button')||$('#close-dialog')).focus();window.kitoMotion?.carry($('#dialog-title'));window.kitoMotion?.grow($('#dialog'));}
 window.kitoMotion?.flingToClose($('#dialog'),$('.dialog-header'),closeDialog);
 let cancelledAt=0;
-function confirmKito(message) {
+// Com `choices` ({accept, other}), oferece duas ações e resolve true, 'other' ou false.
+function confirmKito(message, choices) {
   return new Promise(resolve => {
     const previousFocus=document.activeElement;
     const backdrop=document.createElement('div');
@@ -2183,7 +2184,9 @@ function confirmKito(message) {
       <span class="dialog-label">KITO · CONFIRMAÇÃO</span>
       <h2 id="kito-confirm-title">Confirmar ação</h2>
       <p id="kito-confirm-message"></p>
-      <div class="kito-confirm-actions"><button type="button" class="button outline" data-confirm="cancel">Cancelar</button><button type="button" class="button primary" data-confirm="accept">Confirmar</button></div>
+      <div class="kito-confirm-actions${choices?' stacked':''}">${choices
+        ?`<button type="button" class="button primary" data-confirm="accept">${choices.accept}</button><button type="button" class="button outline" data-confirm="other">${choices.other}</button><button type="button" class="button subtle" data-confirm="cancel">Cancelar</button>`
+        :'<button type="button" class="button outline" data-confirm="cancel">Cancelar</button><button type="button" class="button primary" data-confirm="accept">Confirmar</button>'}</div>
     </section>`;
     backdrop.querySelector('#kito-confirm-message').textContent=message;
     ([...document.querySelectorAll('dialog:modal')].pop()||document.body).append(backdrop);
@@ -2207,9 +2210,12 @@ function confirmKito(message) {
     backdrop.addEventListener('keydown',onKeydown);
     backdrop.addEventListener('click',event=>{
       if(event.target===backdrop)finish(false);
-      else if(event.target.closest('[data-confirm]'))finish(event.target.closest('[data-confirm]').dataset.confirm==='accept');
+      else if(event.target.closest('[data-confirm]')){
+        const answer=event.target.closest('[data-confirm]').dataset.confirm;
+        finish(answer==='other'?'other':answer==='accept');
+      }
     });
-    buttons[0].focus();
+    (choices?backdrop.querySelector('[data-confirm="cancel"]'):buttons[0]).focus();
   });
 }
 const field = (label,name,placeholder='',type='text',required=false,attrs='')=>`<label class="form-field"><span>${label}</span><input name="${name}" type="${type}" placeholder="${placeholder}" ${required?'required':''} ${attrs}></label>`;
@@ -2991,7 +2997,15 @@ document.addEventListener('click',async event=>{
     closeDialog();await load();
   });
   if(action==='packet-job')return withBusy(target,async()=>{const r=await api(`/api/opportunities/${$('#dialog').dataset.jobId}/packet`,{});toast(`Pacote salvo em: ${r.item.folder}`);});
-  if(action.startsWith('delete-'))return withBusy(target,async()=>{const repeats=action==='delete-event'&&state.hub.events.find(e=>String(e.id)===String(id))?.repeat!=='none';if(!await confirmKito(repeats?'Excluir este compromisso? Todas as repetições saem do calendário.':'Excluir este registro?'))return;const module=({ 'delete-event':'events','delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.task-row, .transaction-row, .shortcut-card, article, li'));await load();toast('Registro excluído.');});
+  if(action.startsWith('delete-'))return withBusy(target,async()=>{const event=action==='delete-event'&&state.hub.events.find(e=>String(e.id)===String(id));
+    if(event&&event.repeat!=='none'){
+      const day=state.calDay;
+      const answer=await confirmKito(`"${event.title}" se repete. O que você quer excluir?`,{accept:`Só ${day.slice(8)}/${day.slice(5,7)}`,other:'Todos os dias'});
+      if(!answer)return;
+      await api(`/api/events/${id}/${answer==='other'?'delete':'skip'}`,{day});
+      await load();return toast(answer==='other'?'Compromisso excluído.':'Dia excluído. Os outros continuam.');
+    }
+    if(!await confirmKito('Excluir este registro?'))return;const module=({ 'delete-event':'events','delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.task-row, .transaction-row, .shortcut-card, article, li'));await load();toast('Registro excluído.');});
 });
 document.addEventListener('change',async e=>{
   if(e.target.matches?.('input[type="url"]')){

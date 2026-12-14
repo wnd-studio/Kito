@@ -56,6 +56,11 @@ test('compromisso: valida, grava, edita e exclui', () => {
   assert.equal(saved.end_time, '16:00');
   assert.equal(hub.getHub('2026-12-14').events.length, 1);
   assert.equal(hub.eventsBetween('2026-12-21', '2026-12-21').length, 1);
+  assert.throws(() => hub.skipEvent(id, { day: '2026-12-22' }), 'terça não tem');
+  hub.skipEvent(id, { day: '2026-12-21' });
+  assert.deepEqual(hub.eventsBetween('2026-12-14', '2026-12-28').map(e => e.day), ['2026-12-14', '2026-12-28']);
+  hub.editEvent(id, { ...valid, weekdays: [], end_time: '16:00' });
+  assert.equal(hub.eventsBetween('2026-12-21', '2026-12-21').length, 0, 'editar não traz o dia de volta');
   hub.deleteEvent(id);
   assert.equal(hub.listEvents().length, 0);
 });

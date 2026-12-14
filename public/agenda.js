@@ -34,7 +34,8 @@
         if (day >= first && day <= to) days.push(day);
       }
     } else if (start >= from) days.push(start);
-    return days;
+    const skipped = String(event.skips || '').split(',');
+    return days.filter(day => !skipped.includes(day));
   }
 
   // Todas as ocorrências do intervalo, em ordem. Sem horário vem primeiro (dia inteiro).

@@ -141,8 +141,18 @@ async function main() {
     await page.locator('#dialog button[type="submit"]').click();
     await page.locator('.cal-item', { hasText: 'Terapia online' }).waitFor();
     await page.locator('.cal-item [data-action="delete-event"]').click();
+    // Excluir só o dia mantém as outras semanas; excluir todos apaga a série.
     await page.locator('.kito-confirm [data-confirm="accept"]').click();
     await page.locator('.cal-item').waitFor({ state: 'detached' });
+    await page.locator('[data-action="cal-month"][data-step="1"]').click();
+    const kept = page.locator('.cal-day:not(.outside)', { has: page.locator('.cal-chip', { hasText: 'Terapia online' }) });
+    assert.ok(await kept.count() >= 4, 'As outras semanas continuam');
+    await kept.first().click();
+    await page.locator('.cal-item [data-action="delete-event"]').click();
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.confirm), 'cancel', 'Enter sem querer não exclui');
+    await page.locator('.kito-confirm [data-confirm="other"]').click();
+    await page.locator('.cal-chip', { hasText: 'Terapia online' }).first().waitFor({ state: 'detached' });
+    await page.locator('[data-action="cal-month"][data-step="0"]').click();
     await go(page, 'finance');
     assert.equal(await page.locator('#section-nav').isHidden(), true, 'Dinheiro tem uma só página, sem abas');
     assert.equal(await page.locator('#primary-nav a[data-group="dinheiro"]').getAttribute('aria-current'), 'page');
