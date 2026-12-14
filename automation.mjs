@@ -2,7 +2,7 @@
 // O aplicativo Windows chama automationTick() a cada 30 s e mostra as notificações.
 // Horários seguem o relógio local do computador. O estado fica em hub_preferences,
 // então reabrir o app não repete a busca do dia nem os lembretes já mostrados.
-import { getAutomation, getAutomationState, patchAutomationState, routinesForDay } from './hub.mjs';
+import { eventsBetween, getAutomation, getAutomationState, patchAutomationState, routinesForDay } from './hub.mjs';
 
 const RETRY_MS = 30 * 60000;          // nova tentativa após falha de rede
 const REMINDER_WINDOW_MIN = 60;       // lembrete só vale até 1 h depois do horário
@@ -34,6 +34,20 @@ export function dueReminders(now, routines, remindedIds = []) {
       current >= target && current < target + REMINDER_WINDOW_MIN;
   });
 }
+
+// Compromissos do calendário com aviso: da antecedência escolhida até 1 h depois do horário.
+// Sem horário (aniversário, prazo), o aviso sai às 9h.
+export function dueEvents(now, events, shownKeys = []) {
+  const current = minutesNow(now);
+  return events.filter(event => {
+    if (!(event.remind_min >= 0) || shownKeys.includes(eventKey(event))) return false;
+    const at = minutesOf(event.time) ?? 9 * 60;
+    const start = Math.max(0, at - (event.time ? event.remind_min : 0));
+    return current >= start && current < at + REMINDER_WINDOW_MIN;
+  });
+}
+// Mudou o horário, avisa de novo.
+const eventKey = event => `${event.id}@${event.time}`;
 
 function jobsMessage(added, titles) {
   const title = added === 1 ? '1 vaga nova chegou' : `${added} vagas novas chegaram`;
@@ -68,6 +82,17 @@ export async function automationTick({ now = new Date(), notify = () => {}, sear
       }
       result.reminders = due.length;
     }
+
+    const state = getAutomationState();
+    const shown = state.reminded_events?.day === day && Array.isArray(state.reminded_events.keys) ? state.reminded_events.keys : [];
+    const events = dueEvents(now, eventsBetween(day, day), shown);
+    if (events.length) {
+      patchAutomationState({ reminded_events: { day, keys: [...shown, ...events.map(eventKey)] } });
+      for (const event of events) {
+        notify({ kind: 'event', title: event.title, body: event.time ? `Hoje às ${event.time}${event.end_time ? ` até ${event.end_time}` : ''}.` : 'É hoje.', view: 'calendar' });
+      }
+    }
+    result.events = events.length;
 
     // Cobrança: um aviso por dia, a partir das 9h, resumindo as candidaturas sem resposta.
     if (settings.follow_up_reminders && minutesNow(now) >= FOLLOW_UP_HOUR * 60) {

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { dbPath, canonicalUrl } from './core.mjs';
 import { BANK_CATEGORIES, bankInsights, classifyBankTransaction, transactionKind, financeOverview,
   categoryInfo, resolveCategoryName, standardExpenseCategory, standardIncomeCategory, monthOffset } from './bank-insights.mjs';
+import './public/agenda.js';
 import { parseStatement, entryKeys, isOwnMovement } from './statement-import.mjs';
 import { DEFAULT_JOB_PREFERENCES, JOB_SOURCE_IDS, LEGACY_JOB_PREFERENCES, upgradeSources, validateJobPreferences } from './job-preferences.mjs';
 
@@ -25,6 +26,13 @@ CREATE TABLE IF NOT EXISTS hub_transactions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, description TEXT NOT NULL,
   type TEXT NOT NULL, amount_cents INTEGER NOT NULL, category TEXT NOT NULL DEFAULT 'Geral',
   occurred_on TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hub_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, date TEXT NOT NULL,
+  time TEXT NOT NULL DEFAULT '', end_time TEXT NOT NULL DEFAULT '',
+  repeat TEXT NOT NULL DEFAULT 'none', weekdays TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT 'blue', remind_min INTEGER NOT NULL DEFAULT -1,
+  notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS hub_shortcuts (
   id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
@@ -265,6 +273,43 @@ export function completeOnboarding(data) {
   return { profile: getProfile(), routines_added: added };
 }
 
+// ── Calendário ──
+export const EVENT_COLORS = ['blue','purple','pink','red','orange','green','teal','gray'];
+const EVENT_REPEATS = ['none','weekly','monthly','yearly'];
+const EVENT_REMINDERS = [-1,0,10,30,60,120];
+// Data que existe de verdade: "2026-02-31" não passa.
+const calendarDay = value => validDate(value) && new Date(`${value}T12:00:00Z`).toISOString().startsWith(value);
+
+function eventFields(d){
+  const title=requireText(d?.title,'Compromisso',120);
+  if(!calendarDay(d.date))throw Error('Data inválida.');
+  const time=str(d.time,5),end=str(d.end_time,5);
+  if((time&&!TIME.test(time))||(end&&!TIME.test(end)))throw Error('Horário inválido.');
+  if(end&&(!time||end<=time))throw Error('O término precisa ser depois do início.');
+  const repeat=EVENT_REPEATS.includes(d.repeat)?d.repeat:'none';
+  const weekdays=repeat==='weekly'
+    ?[...new Set([d.weekdays??[]].flat().join(',').split(',').filter(day=>/^[0-6]$/.test(day)))].sort().join(',')
+    :'';
+  const color=EVENT_COLORS.includes(d.color)?d.color:'blue';
+  const remind=d.remind_min===''||d.remind_min==null?-1:Number(d.remind_min);
+  if(!EVENT_REMINDERS.includes(remind))throw Error('Aviso inválido.');
+  return [title,d.date,time,end,repeat,weekdays,color,remind,str(d.notes,2000)];
+}
+export function addEvent(d){
+  const r=db.prepare('INSERT INTO hub_events(title,date,time,end_time,repeat,weekdays,color,remind_min,notes,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(...eventFields(d),ISO());
+  return {id:Number(r.lastInsertRowid)};
+}
+export function editEvent(id,d){
+  changes('UPDATE hub_events SET title=?,date=?,time=?,end_time=?,repeat=?,weekdays=?,color=?,remind_min=?,notes=? WHERE id=?',...eventFields(d),idNum(id));
+  return {ok:true};
+}
+export function deleteEvent(id){changes('DELETE FROM hub_events WHERE id=?',idNum(id));return {ok:true};}
+export function listEvents(){return db.prepare('SELECT * FROM hub_events ORDER BY date, time, id').all();}
+export function eventsBetween(from,to){
+  if(!calendarDay(from)||!calendarDay(to))throw Error('Data inválida.');
+  return globalThis.kitoAgenda.occurrences(listEvents(),from,to);
+}
+
 export function routinesForDay(day) {
   if(!validDate(day)) throw Error('Data inválida.');
   return db.prepare('SELECT r.id,r.title,r.time, CASE WHEN d.day IS NULL THEN 0 ELSE 1 END AS done FROM hub_routines r LEFT JOIN hub_routine_days d ON d.routine_id=r.id AND d.day=? ORDER BY r.time, r.id').all(day);
@@ -283,10 +328,13 @@ export function getHub(day) {
   const sums=db.prepare('SELECT type,COALESCE(SUM(amount_cents),0) AS amount FROM hub_transactions WHERE occurred_on LIKE ? GROUP BY type').all(`${monthly}%`);
   const income=sums.find(x=>x.type==='income')?.amount||0, expense=sums.find(x=>x.type==='expense')?.amount||0;
   // Preferência salva antes de um módulo novo existir não o desliga.
-  const modules={finance:true,routine:true,tasks:true,pc:true,shortcuts:true,health:true,...readPreference('modules',{})};
+  const modules={calendar:true,finance:true,routine:true,tasks:true,pc:true,shortcuts:true,health:true,...readPreference('modules',{})};
   const health=getHealth(day);
   const automation={...getAutomation(),last_search:getAutomationState().last_search||null};
-  return {tasks,routines,transactions,shortcuts,spaces,modules,health,job_preferences:getJobPreferences(),automation,profile:getProfile(),overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
+  const events=listEvents();
+  const calendar_bills=db.prepare('SELECT * FROM finance_bills ORDER BY due_on, id').all();
+  const bill_payments=db.prepare('SELECT bill_id,month FROM finance_bill_payments').all();
+  return {events,calendar_bills,bill_payments,tasks,routines,transactions,shortcuts,spaces,modules,health,job_preferences:getJobPreferences(),automation,profile:getProfile(),overview_layout:getOverviewLayout(),finance:{income,expense,balance:income-expense,month:monthly}};
 }
 
 export function addSpace(d){
@@ -683,7 +731,7 @@ export function setHealthSleep(d){
 }
 
 export function setModules(d){
-  const allowed=['finance','routine','tasks','pc','shortcuts','health'];
+  const allowed=['calendar','finance','routine','tasks','pc','shortcuts','health'];
   if(!d || typeof d!=='object'||Array.isArray(d))throw Error('Preferências inválidas.');
   const next=Object.fromEntries(allowed.map(k=>[k,d[k]!==false]));
   db.prepare("INSERT INTO hub_preferences(key,value) VALUES('modules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(next));return next;

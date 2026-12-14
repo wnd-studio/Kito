@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { list, stats, recentEvents, recentRuns, ingest, edit, decide, deleteOpportunity, packet, queue, get, mailLinks, markMailReplyNotified, acknowledgeMailReply, transition, notifications, jobAlertStats, resumeFolder, resolveResumePath, markApplied, setStage, recordFollowUp, snoozeFollowUp, followUpDueAt, funnelStats } from './core.mjs';
 import { submitApprovedEmail, reconcileSentEmails, sendOpportunityAlert, reconcileJobAlerts } from './gmail.mjs';
-import { getHub, getPc, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep, importStatement, undoStatementImport } from './hub.mjs';
+import { getHub, getPc, addEvent, editEvent, deleteEvent, addTask, toggleTask, deleteTask, addRoutine, routineDay, deleteRoutine, addTransaction, editTransaction, deleteTransaction, getFinanceBudgets, setFinanceBudget, deleteFinanceBudget, addShortcut, deleteShortcut, setModules, setOverviewLayout, setJobPreferences, setAutomation, completeOnboarding, getProfile, getJobPreferences, addSpace, editSpace, deleteSpace, addSpaceItem, toggleSpaceItem, deleteSpaceItem, addBankItem, removeBankItem, addFinanceBill, setFinanceBillPaid, deleteFinanceBill, setBankCategory, setHealthMeasures, addHealthMeal, deleteHealthMeal, setHealthSleep, importStatement, undoStatementImport } from './hub.mjs';
 import { bankSnapshot, financeSnapshot, syncBanking, refreshBankItem } from './banking.mjs';
 import { PluggyError } from './pluggy.mjs';
 import { askAssistant, assistantStatus, AssistantError } from './finance-assistant.mjs';
@@ -136,7 +136,8 @@ const assets = new Map([
   ['/motion.js',['motion.js','text/javascript; charset=utf-8']],
   ['/onboarding.js',['onboarding.js','text/javascript; charset=utf-8']],
   ['/mascot.js',['mascot.js','text/javascript; charset=utf-8']],
-  ['/kito-actor.js',['kito-actor.js','text/javascript; charset=utf-8']]
+  ['/kito-actor.js',['kito-actor.js','text/javascript; charset=utf-8']],
+  ['/agenda.js',['agenda.js','text/javascript; charset=utf-8']]
 ]);
 function json(res,code,body) {
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
@@ -305,6 +306,9 @@ const server=http.createServer(async(req,res)=>{
         if(!sent.id || !sent.threadId)throw Error('O Gmail não confirmou a resposta. Consulte Enviados antes de repetir.');
         return json(res,200,{sent:true,threadId:sent.threadId});
       }
+      if(url.pathname==='/api/events')return json(res,200,{ok:true,...addEvent(data)});
+      const eventAction=url.pathname.match(/^\/api\/events\/(\d+)\/(edit|delete)$/);
+      if(eventAction)return json(res,200,{ok:true,...(eventAction[2]==='edit'?editEvent(eventAction[1],data):deleteEvent(eventAction[1]))});
       if(url.pathname==='/api/tasks')return json(res,200,{ok:true,...addTask(data)});
       if(url.pathname==='/api/routines')return json(res,200,{ok:true,...addRoutine(data)});
       if(url.pathname==='/api/finance/statement')return json(res,200,{ok:true,...importStatement(data)});

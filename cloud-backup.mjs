@@ -21,7 +21,7 @@ syncAccount(); // as tabelas da conta na rede local só nascem no primeiro uso
 // Ordem de gravação (pais antes dos filhos).
 const TABLES = [
   'opportunities', 'events', 'runs', 'mail_links', 'job_alerts', 'dismissed_opportunities',
-  'hub_tasks', 'hub_routines', 'hub_routine_days', 'hub_transactions', 'finance_bills',
+  'hub_events', 'hub_tasks', 'hub_routines', 'hub_routine_days', 'hub_transactions', 'finance_bills',
   'finance_bill_payments', 'finance_budgets', 'hub_spaces', 'hub_space_items', 'hub_shortcuts',
   'hub_health_meals', 'hub_health_sleep', 'hub_health_weights', 'hub_preferences',
   'bank_items', 'bank_accounts', 'bank_transactions', 'bank_category_overrides', 'sync_account', 'sync_tokens'

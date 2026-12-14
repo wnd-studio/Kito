@@ -22,9 +22,9 @@ function findPlaywright() {
 const mesAtual = new Date().toLocaleDateString('sv-SE').slice(0, 7);
 const delay = ms => new Promise(r => setTimeout(r, ms));
 // Áreas do menu lateral e a primeira página de cada uma (a que o link da área abre).
-const AREAS = { hoje: 'overview', saude: 'health', trabalho: 'vagas', organizar: 'tasks', dinheiro: 'finance', mais: 'pc' };
+const AREAS = { hoje: 'overview', saude: 'health', trabalho: 'vagas', organizar: 'calendar', dinheiro: 'finance', mais: 'pc' };
 const PAGE_AREA = { overview: 'hoje', health: 'saude', vagas: 'trabalho', correio: 'trabalho', tasks: 'organizar', routine: 'organizar',
-  spaces: 'organizar', finance: 'dinheiro', pc: 'mais', shortcuts: 'mais', settings: 'mais' };
+  spaces: 'organizar', calendar: 'organizar', finance: 'dinheiro', pc: 'mais', shortcuts: 'mais', settings: 'mais' };
 // Navega como o usuário: área no trilho e, se não for a primeira página dela, a aba no topo.
 async function go(page, view) {
   const area = PAGE_AREA[view];
@@ -114,13 +114,35 @@ async function main() {
     assert.deepEqual(await page.locator('#primary-nav a.nav-link').evaluateAll(links => links.map(a => [a.dataset.group, a.dataset.view])),
       Object.entries(AREAS));
     assert.equal(await page.locator('#section-nav').isHidden(), true, 'Hoje tem uma só página, sem abas');
-    for (const [area, views] of [['trabalho', ['vagas', 'correio']], ['organizar', ['tasks', 'routine', 'spaces']],
+    for (const [area, views] of [['trabalho', ['vagas', 'correio']], ['organizar', ['calendar', 'tasks', 'routine', 'spaces']],
       ['mais', ['pc', 'shortcuts', 'settings']]]) {
       await go(page, AREAS[area]);
       assert.deepEqual(await tabViews(page), views, `Abas da área ${area}`);
       assert.equal(await page.locator(`#primary-nav a[data-group="${area}"]`).getAttribute('aria-current'), 'true');
       assert.equal(await page.locator('#section-nav a[aria-current="page"]').getAttribute('data-view'), AREAS[area]);
     }
+    // Calendário: marcar toda segunda, ver no mês, editar e excluir a série.
+    await go(page, 'calendar');
+    await page.locator('.page-heading [data-action="add-event"]').click();
+    await page.locator('#dialog input[name="title"]').fill('Terapia');
+    assert.equal(await page.locator('#dialog .event-weekdays').isHidden(), true);
+    await page.locator('#dialog select[name="repeat"]').selectOption('weekly');
+    assert.equal(await page.locator('#dialog .event-weekdays').isVisible(), true, 'Dias da semana só na repetição semanal');
+    await page.locator('#dialog input[name="time"]').fill('15:00');
+    await page.locator('#dialog button[type="submit"]').click();
+    await page.locator('.cal-item', { hasText: 'Terapia' }).waitFor();
+    assert.ok(await page.locator('.cal-day:not(.outside) .cal-chip', { hasText: 'Terapia' }).count() >= 1);
+    await page.locator('[data-action="cal-month"][data-step="1"]').click();
+    const nextMonth = await page.locator('.cal-day:not(.outside) .cal-chip', { hasText: 'Terapia' }).count();
+    assert.ok(nextMonth >= 4, `Terapia toda semana no mês seguinte (${nextMonth})`);
+    await page.locator('[data-action="cal-month"][data-step="0"]').click();
+    await page.locator('.cal-item [data-action="edit-event"]').click();
+    await page.locator('#dialog input[name="title"]').fill('Terapia online');
+    await page.locator('#dialog button[type="submit"]').click();
+    await page.locator('.cal-item', { hasText: 'Terapia online' }).waitFor();
+    await page.locator('.cal-item [data-action="delete-event"]').click();
+    await page.locator('.kito-confirm [data-confirm="accept"]').click();
+    await page.locator('.cal-item').waitFor({ state: 'detached' });
     await go(page, 'finance');
     assert.equal(await page.locator('#section-nav').isHidden(), true, 'Dinheiro tem uma só página, sem abas');
     assert.equal(await page.locator('#primary-nav a[data-group="dinheiro"]').getAttribute('aria-current'), 'page');
@@ -600,7 +622,7 @@ async function main() {
     }
     // Movimento: atualizar sem mudança não anima, e cada página tem uma só ação principal.
     await page.setViewportSize({width:1440,height:900});
-    for (const view of ['overview','tasks','routine','vagas','finance','shortcuts','spaces','pc']) {
+    for (const view of ['overview','calendar','tasks','routine','vagas','finance','shortcuts','spaces','pc']) {
       await go(page, view);
       await delay(900);
       const result = await page.evaluate(async () => {

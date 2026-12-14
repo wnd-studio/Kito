@@ -3,7 +3,7 @@ const $$ = (selector, root=document) => [...root.querySelectorAll(selector)];
 const csrf = $('meta[name="csrf-token"]').content;
 const main = $('#main-content');
 const dialogBackdrop = $('#dialog-backdrop');
-const state = { view: 'overview', hub: null, banking: null, jobs: [], counts: {}, activity: null, pc: null, jobFilter: 'all', jobSearch: '',
+const state = { view: 'overview', calMonth: null, calDay: null, hub: null, banking: null, jobs: [], counts: {}, activity: null, pc: null, jobFilter: 'all', jobSearch: '',
   bankSearch: '', bankDirection: 'all', bankLoadError: false, bankSyncError: null,
   bankExpanded: { connections: false, movements: false }, settingsSection: 'geral', openDetails: new Set(), bankShowAll: false, financeShowAll: false, mailStatus: null, mailThreads: [], mailThread: null,
   mailSearch: '', mailFilter: 'all', mailDraft: '', mailError: '', mailLoading: false,
@@ -123,8 +123,8 @@ if (window.wndWindow) {
   window.wndWindow.isMaximized().then(updateMaximize).catch(() => {});
 }
 
-const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',health:'Saúde',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
-const moduleLabels = {health:'Saúde',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
+const labels = {overview:'Hoje',vagas:'Vagas & propostas',correio:'Correio',health:'Saúde',tasks:'Tarefas',routine:'Rotina',calendar:'Calendário',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos',spaces:'Espaços',settings:'Configurações'};
+const moduleLabels = {health:'Saúde',calendar:'Calendário',tasks:'Tarefas',routine:'Rotina',finance:'Finanças',pc:'Meu PC',shortcuts:'Atalhos'};
 // Fontes de vagas aceitas pelo backend (job-preferences.mjs → JOB_SOURCE_IDS).
 const JOB_SOURCES = [['remotive','Remotive','Remoto, áreas variadas'],['arbeitnow','Arbeitnow','Europa e remoto'],['remoteok','Remote OK','Remoto, tecnologia e design'],['jobicy','Jobicy','Remoto internacional'],['himalayas','Himalayas','Remoto, busca pelas suas palavras-chave'],['weworkremotely','We Work Remotely','Remoto, design, marketing e tecnologia'],['workingnomads','Working Nomads','Remoto, áreas variadas'],['remotar','Remotar','Vagas remotas e híbridas do Brasil']];
 const DEFAULT_REMOTE_ELIGIBILITY = 'worldwide, anywhere, global, brazil, brasil, latam, latin america, south america, americas';
@@ -438,9 +438,10 @@ const commandSearch=$('#command-search');
 const commandInput=$('#command-input');
 const commandResults=$('#command-results');
 let focusBeforeCommand=null;
-const commandIcons={overview:'overview',health:'heart',vagas:'briefcase',correio:'inbox',tasks:'check',routine:'calendar',finance:'wallet',pc:'monitor',shortcuts:'link',spaces:'overview',settings:'settings'};
+const commandIcons={overview:'overview',health:'heart',vagas:'briefcase',correio:'inbox',tasks:'check',routine:'repeat',calendar:'calendar',finance:'wallet',pc:'monitor',shortcuts:'link',spaces:'overview',settings:'settings'};
 function commandItems(){
   const actions=[
+    {action:'event',label:'Novo compromisso',kind:'Ação rápida',icon:'calendar',module:'calendar'},
     {action:'task',label:'Nova tarefa',kind:'Ação rápida',icon:'check',module:'tasks'},
     {action:'routine',label:'Nova atividade na rotina',kind:'Ação rápida',icon:'calendar',module:'routine'},
     {action:'finance',label:'Novo lançamento',kind:'Ação rápida',icon:'wallet',module:'finance'},
@@ -525,7 +526,7 @@ let viewEnterTimer=0;
 function spaceForView(){return state.hub?.spaces?.find(s=>`space-${s.id}`===state.view);}
 // Menu em dois níveis: o trilho lateral mostra as áreas e as abas do topo mostram as páginas de cada uma.
 // As rotas (#vagas, #tasks…) continuam as mesmas, então atalhos, busca e avisos não mudam.
-const navGroups = {hoje:['overview'],saude:['health'],trabalho:['vagas','correio'],organizar:['tasks','routine','spaces'],dinheiro:['finance'],mais:['pc','shortcuts','settings']};
+const navGroups = {hoje:['overview'],saude:['health'],trabalho:['vagas','correio'],organizar:['calendar','tasks','routine','spaces'],dinheiro:['finance'],mais:['pc','shortcuts','settings']};
 const navGroupOf = view => view.startsWith('space-')?'organizar':Object.keys(navGroups).find(key=>navGroups[key].includes(view))||'hoje';
 function renderNav(label){
   const current=navGroupOf(state.view);
@@ -559,7 +560,7 @@ function render(){
   $$('[data-module]').forEach(el=>el.hidden=state.hub.modules[el.dataset.module]===false);
   const hour=new Date().getHours();
   $('#topbar-date').textContent=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
-  const views={overview:overviewView,health:healthView,vagas:jobsView,correio:mailView,tasks:tasksView,routine:routineView,finance:financeView,pc:pcView,shortcuts:shortcutsView,spaces:spacesView,settings:settingsView};
+  const views={overview:overviewView,health:healthView,vagas:jobsView,correio:mailView,tasks:tasksView,routine:routineView,calendar:calendarView,finance:financeView,pc:pcView,shortcuts:shortcutsView,spaces:spacesView,settings:settingsView};
   const chosen=spaceForView();
   if(!views[state.view]&&!chosen)state.view='overview';
   const label=chosen?.title||labels[state.view];
@@ -876,12 +877,14 @@ function hojeNext(){
   const now=new Date().toTimeString().slice(0,5);
   if(h.modules.tasks!==false)for(const t of h.tasks.filter(t=>!t.done&&t.due_date&&daysUntil(t.due_date)<=0))
     rows.push({sort:daysUntil(t.due_date)<0?'00:00':'99:00',when:daysUntil(t.due_date)<0?'Atrasada':'Hoje',title:t.title,view:'tasks',icon:'check',warn:daysUntil(t.due_date)<0});
+  if(h.modules.calendar!==false)for(const e of window.kitoAgenda.occurrences(h.events,localDay(),localDay()).filter(e=>!e.time||(e.end_time||e.time)>=now))
+    rows.push({sort:e.time||'00:00',when:e.time||'Hoje',title:e.title,view:'calendar',icon:'calendar'});
   if(h.modules.routine!==false)for(const r of h.routines.filter(r=>!r.done&&(!r.time||r.time>=now)))
     rows.push({sort:r.time||'99:99',when:r.time||'Hoje',title:r.title,view:'routine',icon:'repeat'});
   rows.sort((a,b)=>a.sort.localeCompare(b.sort));
   const bills=openBills().slice(0,3);
   const list=rows.slice(0,bills.length?4:7);
-  const showAgenda=h.modules.tasks!==false||h.modules.routine!==false;
+  const showAgenda=h.modules.tasks!==false||h.modules.routine!==false||h.modules.calendar!==false;
   if(!showAgenda&&!bills.length)return '';
   return `<section class="panel hoje-next">
     ${showAgenda?`<div class="hoje-head"><h2>Próximos</h2>${h.modules.routine!==false?sectionLink('routine','Rotina'):sectionLink('tasks','Tarefas')}</div>
@@ -892,13 +895,14 @@ function hojeNext(){
 // Os próximos sete dias: o que vence em cada um, de tarefas e contas.
 function hojeWeek(){
   const {modules,tasks}=state.hub;
-  const withTasks=modules.tasks!==false,withBills=modules.finance!==false;
-  if(!withTasks&&!withBills)return '';
+  const withTasks=modules.tasks!==false,withBills=modules.finance!==false,withEvents=modules.calendar!==false;
+  if(!withTasks&&!withBills&&!withEvents)return '';
   const bills=openBills();
   const days=Array.from({length:7},(_,i)=>{
     const date=new Date();date.setDate(date.getDate()+i);
     const day=localDayOf(date);
     const items=[
+      ...(withEvents?window.kitoAgenda.occurrences(state.hub.events,day,day).map(e=>({view:'calendar',kind:'event',title:e.time?`${e.time} ${e.title}`:e.title})):[]),
       ...(withBills?bills.filter(b=>b.due_on===day).map(b=>({view:'finance',kind:'bill',title:b.description})):[]),
       ...(withTasks?tasks.filter(t=>!t.done&&t.due_date?.slice(0,10)===day).map(t=>({view:'tasks',kind:'task',title:t.title})):[])
     ];
@@ -1408,6 +1412,81 @@ function mailView() {
       }      <p class="mail-setup-guide">No Google Cloud, ative a Gmail API, configure a tela de consentimento OAuth e crie um ID OAuth do tipo <strong>Aplicativo para computador</strong>. O Google gera um Client ID e um Client Secret para esse cliente. Informe os dois campos. O segredo fica protegido pelo armazenamento criptografado do Windows. Se o projeto estiver em modo de teste, inclua ${text(status.email || 'sua conta Gmail')} como usuário de teste.</p></details></section>`:`<div class="mail-connected-bar"><div><i class="mail-indicator is-on"></i> <span><strong>${text(status?.email || 'Gmail')}</strong> conectado</span>${pending?`<span class="mail-chip">${plural(pending,'aguardando envio','aguardando envio')}</span>`:''}${unread?`<span class="mail-chip is-blue">${plural(unread,'resposta nova','respostas novas')}</span>`:''}</div><button type="button" data-action="mail-disconnect" class="button subtle">Desconectar</button></div>
       <section class="mail-layout ${thread?'has-thread':''}"><div class="panel mail-inbox"><div class="card-heading"><h2>Caixa de entrada</h2>${state.mailLoading?'<span class="tiny-note">Atualizando...</span>':`<span class="tiny-note">${plural(threads.length,'conversa','conversas')}</span>`}</div>${state.mailLoading&&!threads.length?'<div class="list-skeleton" aria-hidden="true"><i class="skel"></i><i class="skel"></i><i class="skel"></i><i class="skel"></i></div>':''}<div class="searchbox mail-search">${icon('search',17)}<input id="mail-search" type="search" aria-label="Pesquisar mensagens" placeholder="Buscar na caixa de entrada" value="${escapeHTML(state.mailSearch)}"></div><div class="filter-bar mail-filters" role="group" aria-label="Filtrar conversas">${MAIL_FILTERS.map(([key,label])=>`<button type="button" class="filter ${filter===key?'selected':''}" aria-pressed="${filter===key}" data-action="mail-filter" data-filter="${key}">${label}</button>`).join('')}</div><div class="mail-thread-list">${threadList || `<div class="mail-list-empty">${state.mailLoading?'Buscando mensagens...':filter==='all'&&!state.mailSearch?'Sua caixa de entrada está vazia.':'Nenhuma conversa neste filtro.'}</div>`}</div></div>${conversation}</section>`}
   `;
+}
+// ── Calendário ──
+const EVENT_COLORS=[['blue','Azul'],['purple','Roxo'],['pink','Rosa'],['red','Vermelho'],['orange','Laranja'],['green','Verde'],['teal','Turquesa'],['gray','Cinza']];
+const EVENT_REMINDERS=[['-1','Sem aviso'],['0','Na hora'],['10','10 minutos antes'],['30','30 minutos antes'],['60','1 hora antes'],['120','2 horas antes']];
+const eventWhen=e=>e.time?(e.end_time?`${e.time} – ${e.end_time}`:e.time):'Dia todo';
+// O que cai em cada dia do intervalo: compromissos, prazos de tarefas e contas a pagar.
+function calendarItems(from,to){
+  const {modules,events=[],tasks,calendar_bills=[],bill_payments=[]}=state.hub,days=new Map();
+  const push=(day,item)=>{if(!days.has(day))days.set(day,[]);days.get(day).push(item);};
+  for(const e of window.kitoAgenda.occurrences(events,from,to))
+    push(e.day,{kind:'event',id:e.id,title:e.title,tone:e.color,time:e.time,when:eventWhen(e),detail:[window.kitoAgenda.repeatLabel(e),e.notes].filter(Boolean).join(' · ')});
+  if(modules.tasks!==false)for(const t of tasks){
+    const day=t.due_date?.slice(0,10);
+    if(day&&day>=from&&day<=to)push(day,{kind:'task',id:t.id,title:t.title,tone:'gray',time:'',done:Boolean(t.done),when:t.done?'Feita':'Prazo',detail:'Tarefa'});
+  }
+  if(modules.finance!==false){
+    const paid=new Set(bill_payments.map(p=>`${p.bill_id}:${p.month}`));
+    for(const b of calendar_bills)
+      for(const day of window.kitoAgenda.eventDays({date:b.due_on,repeat:b.repeat_monthly?'monthly':'none'},from,to)){
+        const done=paid.has(`${b.id}:${day.slice(0,7)}`);
+        push(day,{kind:'bill',id:b.id,title:b.description,tone:'orange',time:'',done,when:done?'Paga':'A pagar',detail:`Conta · ${displayMoney(b.amount_cents)}`});
+      }
+  }
+  return days;
+}
+const calendarDayLabel=day=>{const label=new Intl.DateTimeFormat('pt-BR',{weekday:'long',day:'numeric',month:'long'}).format(new Date(`${day}T12:00:00`));return label.charAt(0).toUpperCase()+label.slice(1);};
+function calendarView(){
+  const today=localDay(),month=state.calMonth||today.slice(0,7);
+  const selected=state.calDay&&state.calDay.startsWith(month)?state.calDay:month===today.slice(0,7)?today:`${month}-01`;
+  state.calMonth=month;state.calDay=selected;
+  const cells=window.kitoAgenda.monthGrid(month),items=calendarItems(cells[0],cells.at(-1));
+  const title=`${monthName(month)} de ${month.slice(0,4)}`;
+  const grid=cells.map(day=>{
+    const list=items.get(day)||[];
+    const classes=['cal-day',day.startsWith(month)?'':'outside',day===today?'today':'',day===selected?'selected':'',[0,6].includes(window.kitoAgenda.weekday(day))?'weekend':''].filter(Boolean).join(' ');
+    const label=`${calendarDayLabel(day)}${list.length?`: ${list.map(i=>i.title).join(', ')}`:''}`;
+    return `<button type="button" class="${classes}" data-action="cal-day" data-day="${day}" aria-label="${escapeHTML(label)}" aria-pressed="${day===selected}">
+      <span class="cal-number">${Number(day.slice(8))}</span>
+      <span class="cal-chips">${list.slice(0,3).map(i=>`<span class="cal-chip ${toneClass(i.tone)} ${i.kind}${i.done?' done':''}">${i.time?`<b>${i.time}</b> `:''}${escapeHTML(i.title)}</span>`).join('')}${list.length>3?`<span class="cal-more">+${list.length-3}</span>`:''}</span></button>`;
+  }).join('');
+  const chosen=items.get(selected)||[];
+  const row=i=>`<li class="cal-item ${toneClass(i.tone)}${i.done?' done':''}">
+    <span class="cal-bar" aria-hidden="true"></span>
+    <div><small>${escapeHTML(i.when)}</small><strong>${text(i.title)}</strong>${i.detail?`<p>${escapeHTML(i.detail)}</p>`:''}</div>
+    ${i.kind==='event'
+      ?`<span class="cal-actions"><button type="button" class="quiet-icon" data-action="edit-event" data-id="${i.id}" aria-label="Editar ${escapeHTML(i.title)}" title="Editar">${icon('note',16)}</button><button type="button" class="quiet-icon" data-action="delete-event" data-id="${i.id}" aria-label="Excluir ${escapeHTML(i.title)}" title="Excluir">${icon('trash',16)}</button></span>`
+      :`<a class="quiet-icon" href="#${i.kind==='task'?'tasks':'finance'}" data-view="${i.kind==='task'?'tasks':'finance'}" aria-label="Abrir ${escapeHTML(i.title)}" title="Abrir">${icon('chevron',16)}</a>`}
+  </li>`;
+  return `${pageHeading('Calendário','Seus compromissos, prazos e contas no mesmo lugar.',button('Novo compromisso','add-event'))}
+    <div class="cal-layout">
+      <section class="panel cal-month" aria-label="${escapeHTML(title)}">
+        <div class="cal-head"><h2>${escapeHTML(title.charAt(0).toUpperCase()+title.slice(1))}</h2>
+          <div class="cal-nav"><button type="button" class="icon-button cal-prev" data-action="cal-month" data-step="-1" aria-label="Mês anterior">${icon('chevron',16)}</button><button type="button" class="button subtle small-button" data-action="cal-month" data-step="0">Hoje</button><button type="button" class="icon-button" data-action="cal-month" data-step="1" aria-label="Próximo mês">${icon('chevron',16)}</button></div></div>
+        <div class="cal-weekdays" aria-hidden="true">${['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(d=>`<span>${d}</span>`).join('')}</div>
+        <div class="cal-grid">${grid}</div>
+      </section>
+      <aside class="panel cal-side" aria-live="polite">
+        <h2>${escapeHTML(calendarDayLabel(selected))}</h2>
+        ${chosen.length?`<ul class="cal-list">${chosen.map(row).join('')}</ul>`:'<p class="cal-empty">Dia livre.</p>'}
+        <button type="button" class="button outline" data-action="add-event">${icon('plus',16)}<span>Marcar neste dia</span></button>
+      </aside>
+    </div>`;
+}
+function eventForm(entry){
+  const e=entry||{date:state.view==='calendar'&&state.calDay?state.calDay:localDay(),color:'blue',remind_min:30,repeat:'none',weekdays:''};
+  const value=v=>`value="${escapeHTML(v||'')}"`;
+  const chosen=String(e.weekdays||'').split(',');
+  const option=(key,label,current)=>`<option value="${key}" ${String(current)===key?'selected':''}>${label}</option>`;
+  return `${field('O que é?','title','Ex.: Terapia','text',true,`maxlength="120" ${value(e.title)}`)}
+    <div class="event-when">${field('Data','date','','date',true,value(e.date))}${field('Começa','time','','time',false,value(e.time))}${field('Termina','end_time','','time',false,value(e.end_time))}</div>
+    <div class="dialog-field-pair"><label class="form-field"><span>Repetir</span><select name="repeat">${[['none','Não repetir'],['weekly','Toda semana'],['monthly','Todo mês'],['yearly','Todo ano']].map(([k,l])=>option(k,l,e.repeat)).join('')}</select></label>
+      <label class="form-field"><span>Avisar no Windows</span><select name="remind_min">${EVENT_REMINDERS.map(([k,l])=>option(k,l,e.remind_min)).join('')}</select></label></div>
+    <fieldset class="event-weekdays"><legend>Em quais dias da semana?</legend><div>${['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((d,i)=>`<label><input type="checkbox" name="weekdays" value="${i}" ${chosen.includes(String(i))?'checked':''}><span>${d}</span></label>`).join('')}</div><small>Sem marcar nada, repete no mesmo dia da semana da data.</small></fieldset>
+    <fieldset class="event-colors"><legend>Cor</legend><div>${EVENT_COLORS.map(([k,l])=>`<label class="${toneClass(k)}" title="${l}"><input type="radio" name="color" value="${k}" aria-label="${l}" ${e.color===k?'checked':''}><span></span></label>`).join('')}</div></fieldset>
+    <label class="form-field"><span>Notas (opcional)</span><textarea name="notes" rows="2" maxlength="2000" placeholder="Endereço, o que levar…">${escapeHTML(e.notes||'')}</textarea></label>`;
 }
 function tasksView(){
   const tasks=state.hub.tasks;
@@ -2181,6 +2260,10 @@ function addDialog(kind, data=null){
       <label class="form-field"><span>Descrição (opcional)</span><textarea name="description" rows="3" maxlength="12000" placeholder="Informações relevantes do anúncio"></textarea></label>
       <p class="bank-dialog-help">A vaga será salva para revisão. Confira o anúncio e os links antes de aprovar uma candidatura.</p>`;
   }
+  if(kind==='event'||kind==='event-edit'){
+    if(kind==='event-edit'&&!data)return;
+    title=kind==='event'?'Novo compromisso':'Editar compromisso';content=eventForm(data);
+  }
   if(kind==='task'){title='Nova tarefa';content=`${field('O que precisa fazer?','title','Ex.: Finalizar apresentação', 'text',true,'maxlength="200"')}${field('Prazo (opcional)','due_date','','date')}<label class="form-field"><span>Prioridade</span><select name="priority"><option value="normal">Normal</option><option value="high">Alta</option><option value="low">Baixa</option></select></label><label class="form-field"><span>Notas (opcional)</span><textarea name="notes" rows="3" placeholder="Detalhes importantes"></textarea></label>`;}
   if(kind==='routine'){title='Nova atividade';content=`${field('Atividade','title','Ex.: Caminhada','text',true,'maxlength="200"')}${field('Horário (opcional)','time','','time')}`;}
   if(kind==='finance'||kind==='finance-edit'){
@@ -2250,7 +2333,7 @@ function addDialog(kind, data=null){
     if(!spaceForView())return;
     title='Adicionar bloco';content=`<label class="form-field"><span>Tipo de bloco</span><select name="kind" id="block-kind"><option value="note">Nota</option><option value="check">Checklist</option><option value="link">Link</option></select></label>${field('Título','title','Dê um nome ao bloco','text',true,'maxlength="180"')}<label class="form-field"><span>Descrição (opcional)</span><textarea name="content" rows="4" maxlength="12000" placeholder="Anotações e detalhes"></textarea></label><label class="form-field block-url-field" hidden><span>Link completo</span><input name="url" placeholder="https://..." type="url"></label>`;
   }
-  openDialog(title,kind==='ai-key'?'ASSISTENTE':kind.startsWith('bank-')?'OPEN FINANCE':kind==='finance-edit'||kind==='budget'?'FINANÇAS':'ADICIONAR',`<form data-form="${kind}" ${kind==='finance-edit'?`data-id="${escapeHTML(data.id)}"`:''} class="dialog-form">${content}${(kind==='bank-credentials'&&!window.wndBank)||(kind==='ai-key'&&!window.wndAssistant)?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
+  openDialog(title,kind==='ai-key'?'ASSISTENTE':kind.startsWith('bank-')?'OPEN FINANCE':kind==='finance-edit'||kind==='budget'?'FINANÇAS':kind.startsWith('event')?'CALENDÁRIO':'ADICIONAR',`<form data-form="${kind}" ${kind==='finance-edit'||kind==='event-edit'?`data-id="${escapeHTML(data.id)}"`:''} class="dialog-form">${content}${(kind==='bank-credentials'&&!window.wndBank)||(kind==='ai-key'&&!window.wndAssistant)?'<div class="form-actions"><button type="button" class="button outline" data-action="close-dialog">Fechar</button></div>':formActions('Salvar')}</form>`);
   if(kind==='space-item')$('#block-kind').dispatchEvent(new Event('change',{bubbles:true}));
 }
 // Etapa da candidatura enviada e situação da cobrança, no detalhe da vaga.
@@ -2706,6 +2789,16 @@ document.addEventListener('click',async event=>{
     await window.wndAssistant.clearKey();
     closeDialog();await load();toast('Chave excluída.');
   });
+  if(action==='cal-day'||action==='cal-month'){
+    const step=Number(target.dataset.step);
+    if(action==='cal-day'){state.calDay=target.dataset.day;state.calMonth=state.calDay.slice(0,7);}
+    else{state.calMonth=step?window.kitoAgenda.addMonths(state.calMonth,step):localDay().slice(0,7);state.calDay=step?null:localDay();}
+    render();
+    main.querySelector(action==='cal-day'?`[data-day="${state.calDay}"]`:`[data-action="cal-month"][data-step="${target.dataset.step}"]`)?.focus({preventScroll:true});
+    if(action==='cal-month')main.querySelector('.cal-grid')?.classList.add('cal-enter');
+    return;
+  }
+  if(action==='edit-event')return addDialog('event-edit',state.hub.events.find(e=>String(e.id)===String(id)));
   if(action.startsWith('add-'))return addDialog(action.slice(4));
   if(action==='close-dialog')return closeDialog();
   if(action==='import-statement')return chooseStatement();
@@ -2898,7 +2991,7 @@ document.addEventListener('click',async event=>{
     closeDialog();await load();
   });
   if(action==='packet-job')return withBusy(target,async()=>{const r=await api(`/api/opportunities/${$('#dialog').dataset.jobId}/packet`,{});toast(`Pacote salvo em: ${r.item.folder}`);});
-  if(action.startsWith('delete-'))return withBusy(target,async()=>{if(!await confirmKito('Excluir este registro?'))return;const module=({ 'delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.task-row, .transaction-row, .shortcut-card, article, li'));await load();toast('Registro excluído.');});
+  if(action.startsWith('delete-'))return withBusy(target,async()=>{const repeats=action==='delete-event'&&state.hub.events.find(e=>String(e.id)===String(id))?.repeat!=='none';if(!await confirmKito(repeats?'Excluir este compromisso? Todas as repetições saem do calendário.':'Excluir este registro?'))return;const module=({ 'delete-event':'events','delete-task':'tasks','delete-routine':'routines','delete-transaction':'transactions','delete-shortcut':'shortcuts'})[action];await api(`/api/${module}/${id}/delete`,{});await window.kitoMotion?.leave(target.closest('.task-row, .transaction-row, .shortcut-card, article, li'));await load();toast('Registro excluído.');});
 });
 document.addEventListener('change',async e=>{
   if(e.target.matches?.('input[type="url"]')){
@@ -3082,6 +3175,12 @@ document.addEventListener('submit',async e=>{
       await api(`/api/spaces/${spaceForView().id}/edit`,values);closeDialog();toast('Espaço atualizado.');
     }else if(kind==='space-item'){
       await api(`/api/spaces/${spaceForView().id}/items`,values);closeDialog();toast('Bloco adicionado.');
+    }
+    else if(kind==='event'||kind==='event-edit'){
+      values.weekdays=new FormData(form).getAll('weekdays');
+      await api(kind==='event'?'/api/events':`/api/events/${encodeURIComponent(form.dataset.id)}/edit`,values);
+      if(kind==='event'){state.calDay=values.date;state.calMonth=values.date.slice(0,7);}
+      closeDialog();toast(kind==='event'?'Compromisso marcado.':'Compromisso atualizado.');
     }
     else{
       const endpoint={task:'tasks',routine:'routines',finance:'transactions','finance-edit':`transactions/${encodeURIComponent(form.dataset.id||'')}/edit`,
